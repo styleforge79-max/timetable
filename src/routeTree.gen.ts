@@ -13,6 +13,7 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as BatchesRouteImport } from './routes/batches'
 import { Route as FacultiesRouteImport } from './routes/faculties'
 import { Route as FacultyRouteImport } from './routes/faculty'
+import { Route as LeaveRouteImport } from './routes/leave'
 import { Route as ManualRouteImport } from './routes/manual'
 import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as ProxyRouteImport } from './routes/proxy'
@@ -41,6 +42,11 @@ const FacultiesRoute = FacultiesRouteImport.update({
 const FacultyRoute = FacultyRouteImport.update({
   id: '/faculty',
   path: '/faculty',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const LeaveRoute = LeaveRouteImport.update({
+  id: '/leave',
+  path: '/leave',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManualRoute = ManualRouteImport.update({
@@ -94,6 +100,7 @@ export interface FileRoutesByFullPath {
   '/batches': typeof BatchesRoute
   '/faculties': typeof FacultiesRoute
   '/faculty': typeof FacultyRoute
+  '/leave': typeof LeaveRoute
   '/manual': typeof ManualRoute
   '/platform': typeof PlatformRoute
   '/proxy': typeof ProxyRoute
@@ -109,6 +116,7 @@ export interface FileRoutesByTo {
   '/batches': typeof BatchesRoute
   '/faculties': typeof FacultiesRoute
   '/faculty': typeof FacultyRoute
+  '/leave': typeof LeaveRoute
   '/manual': typeof ManualRoute
   '/platform': typeof PlatformRoute
   '/proxy': typeof ProxyRoute
@@ -125,6 +133,7 @@ export interface FileRoutesById {
   '/batches': typeof BatchesRoute
   '/faculties': typeof FacultiesRoute
   '/faculty': typeof FacultyRoute
+  '/leave': typeof LeaveRoute
   '/manual': typeof ManualRoute
   '/platform': typeof PlatformRoute
   '/proxy': typeof ProxyRoute
@@ -142,6 +151,7 @@ export interface FileRouteTypes {
     | '/batches'
     | '/faculties'
     | '/faculty'
+    | '/leave'
     | '/manual'
     | '/platform'
     | '/proxy'
@@ -157,6 +167,7 @@ export interface FileRouteTypes {
     | '/batches'
     | '/faculties'
     | '/faculty'
+    | '/leave'
     | '/manual'
     | '/platform'
     | '/proxy'
@@ -172,6 +183,7 @@ export interface FileRouteTypes {
     | '/batches'
     | '/faculties'
     | '/faculty'
+    | '/leave'
     | '/manual'
     | '/platform'
     | '/proxy'
@@ -188,6 +200,7 @@ export interface RootRouteChildren {
   BatchesRoute: typeof BatchesRoute
   FacultiesRoute: typeof FacultiesRoute
   FacultyRoute: typeof FacultyRoute
+  LeaveRoute: typeof LeaveRoute
   ManualRoute: typeof ManualRoute
   PlatformRoute: typeof PlatformRoute
   ProxyRoute: typeof ProxyRoute
@@ -227,6 +240,13 @@ declare module '@tanstack/react-router' {
       path: '/faculty'
       fullPath: '/faculty'
       preLoaderRoute: typeof FacultyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/leave': {
+      id: '/leave'
+      path: '/leave'
+      fullPath: '/leave'
+      preLoaderRoute: typeof LeaveRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manual': {
@@ -300,6 +320,7 @@ const rootRouteChildren: RootRouteChildren = {
   BatchesRoute: BatchesRoute,
   FacultiesRoute: FacultiesRoute,
   FacultyRoute: FacultyRoute,
+  LeaveRoute: LeaveRoute,
   ManualRoute: ManualRoute,
   PlatformRoute: PlatformRoute,
   ProxyRoute: ProxyRoute,

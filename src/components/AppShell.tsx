@@ -15,6 +15,7 @@ const NAV = [
   { to: "/subjects", label: "Subjects" },
   { to: "/faculties", label: "Teachers / Faculty" },
   { to: "/faculty", label: "My faculty workspace" },
+  { to: "/leave", label: "Leave requests" },
   { to: "/proxy-review", label: "Proxy review" },
   { to: "/timetable", label: "Timetable" },
   { to: "/manual", label: "Manual Timetable" },
@@ -462,6 +463,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   };
   if (workspace.mode === "cloud" && workspace.status !== "ready")
     return <WorkspaceAccess />;
+  if (workspace.mode === "cloud" && !isTenantManager && pathname === "/leave")
+    return <div className="min-h-screen bg-slate-50">{children}</div>;
   if (
     workspace.mode === "cloud" &&
     !isTenantManager &&

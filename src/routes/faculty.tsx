@@ -14,7 +14,6 @@ import {
   DAYS,
   type Faculty,
   type FacultyAvailabilityWindow,
-  type FacultyLeaveRequest,
   type FacultyScheduleShare,
   type FacultyProxySchedule,
   type FacultyAssignmentPreference,
@@ -28,7 +27,6 @@ export const Route = createFileRoute("/faculty")({
   component: FacultyWorkspacePage,
 });
 
-const today = () => new Date().toISOString().slice(0, 10);
 const currentWeekday = (): Day => DAYS[(new Date().getDay() + 6) % 7];
 
 function FacultyWorkspacePage() {
@@ -36,9 +34,6 @@ function FacultyWorkspacePage() {
   const facultyCollection = useCollection<Faculty>("faculties");
   const schedulesCollection =
     useCollection<FacultyScheduleShare>("facultySchedules");
-  const requestsCollection = useCollection<FacultyLeaveRequest>(
-    "facultyLeaveRequests",
-  );
   const proxySchedules = useCollection<FacultyProxySchedule>(
     "facultyProxySchedules",
   );
@@ -59,10 +54,6 @@ function FacultyWorkspacePage() {
   const [day, setDay] = useState<Day>("Mon");
   const [start, setStart] = useState("08:00");
   const [end, setEnd] = useState("16:00");
-  const [from, setFrom] = useState(today());
-  const [to, setTo] = useState(today());
-  const [kind, setKind] = useState<FacultyLeaveRequest["kind"]>("Planned");
-  const [reason, setReason] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -73,10 +64,6 @@ function FacultyWorkspacePage() {
       workspace.tenant?.facultyId ||
       facultyCollection.items[0]?.id ||
       "";
-  const canRequestLeave =
-    isFacultyAccount ||
-    (!!workspace.tenant?.facultyId &&
-      activeFacultyId === workspace.tenant.facultyId);
   const faculty = facultyCollection.items.find(
     (item) => item.id === activeFacultyId,
   );
@@ -107,9 +94,6 @@ function FacultyWorkspacePage() {
   const visibleTimetableLectures = showWholeWeek
     ? lectures
     : lectures.filter((lecture) => lecture.day === selectedTimetableDay);
-  const ownRequests = requestsCollection.items
-    .filter((request) => request.facultyId === activeFacultyId)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const ownAssignmentPreferences = assignmentPreferences.items
     .filter((item) => item.facultyId === activeFacultyId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -205,35 +189,6 @@ function FacultyWorkspacePage() {
     }
   };
 
-  const submitLeave = async () => {
-    if (!faculty || !from || !to || from > to) {
-      setMessage("Choose a valid leave date range.");
-      return;
-    }
-    setBusy(true);
-    try {
-      await requestsCollection.add({
-        facultyId: faculty.id,
-        from,
-        to,
-        kind,
-        reason: reason.trim() || undefined,
-        status: "pending",
-        createdAt: new Date().toISOString(),
-      });
-      setReason("");
-      setMessage("Leave request submitted to the institution administrator.");
-    } catch (cause) {
-      setMessage(
-        cause instanceof Error
-          ? cause.message
-          : "Could not submit leave request.",
-      );
-    } finally {
-      setBusy(false);
-    }
-  };
-
   if (workspace.mode === "cloud" && workspace.status !== "ready")
     return (
       <AppShell>
@@ -246,9 +201,15 @@ function FacultyWorkspacePage() {
       <div className="mx-auto max-w-5xl">
         <PageHeader
           title="Faculty workspace"
-          subtitle={`${workspace.tenant?.name || "Institution"} · Your timetable, availability and leave requests`}
+          subtitle={`${workspace.tenant?.name || "Institution"} · Your timetable, availability and assignment preferences`}
           actions={
             <div className="flex flex-wrap gap-2">
+              <Link
+                to="/leave"
+                className="rounded-md border bg-white px-3 py-2 text-sm"
+              >
+                Request leave
+              </Link>
               {workspace.tenant?.canManageProxy && (
                 <Link
                   to="/proxy-review"
@@ -587,7 +548,7 @@ function FacultyWorkspacePage() {
               )}
             </Card>
 
-            <div className="grid gap-5 lg:grid-cols-2">
+            <div className="grid gap-5">
               <Card className="p-5">
                 <h2 className="mb-3 font-semibold">My availability</h2>
                 <div className="mb-4 flex flex-wrap gap-2">
@@ -647,75 +608,6 @@ function FacultyWorkspacePage() {
                   Changes update your faculty availability record. The
                   administrator still controls published timetables.
                 </p>
-              </Card>
-
-              <Card className="p-5">
-                <h2 className="mb-3 font-semibold">Request leave</h2>
-                <div className="grid grid-cols-2 gap-2">
-                  <TextField
-                    label="From"
-                    type="date"
-                    value={from}
-                    onChange={(event) => setFrom(event.target.value)}
-                  />
-                  <TextField
-                    label="To"
-                    type="date"
-                    value={to}
-                    onChange={(event) => setTo(event.target.value)}
-                  />
-                  <Select
-                    label="Request type"
-                    value={kind}
-                    onChange={(event) =>
-                      setKind(event.target.value as FacultyLeaveRequest["kind"])
-                    }
-                  >
-                    <option>Planned</option>
-                    <option>Emergency</option>
-                  </Select>
-                  <TextField
-                    label="Reason (optional)"
-                    value={reason}
-                    onChange={(event) => setReason(event.target.value)}
-                  />
-                </div>
-                {!canRequestLeave && (
-                  <p className="mt-3 text-xs text-slate-500">
-                    Link your account to a faculty profile to request leave as
-                    faculty.
-                  </p>
-                )}
-                <Button
-                  className="mt-3"
-                  disabled={busy || !canRequestLeave}
-                  onClick={() => void submitLeave()}
-                >
-                  Submit request
-                </Button>
-                <div className="mt-4 space-y-2">
-                  {ownRequests.map((request) => (
-                    <div
-                      key={request.id}
-                      className="flex flex-wrap justify-between gap-2 rounded border p-2 text-xs"
-                    >
-                      <span>
-                        {request.from}–{request.to} · {request.kind}
-                      </span>
-                      <b
-                        className={
-                          request.status === "approved"
-                            ? "text-emerald-700"
-                            : request.status === "rejected"
-                              ? "text-rose-700"
-                              : "text-amber-700"
-                        }
-                      >
-                        {request.status}
-                      </b>
-                    </div>
-                  ))}
-                </div>
               </Card>
             </div>
           </>

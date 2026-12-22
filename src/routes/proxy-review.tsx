@@ -3,6 +3,9 @@ import { useState } from "react";
 import { AppShell } from "../components/AppShell";
 import { Button, Card, PageHeader } from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
+import { useSingleDoc } from "../lib/useSingleDoc";
+import { substituteOptions } from "../lib/manualEngine";
+import { normalizeSettings } from "../lib/scheduler";
 import { useTenant } from "../lib/tenantContext";
 import type {
   Batch,
@@ -11,7 +14,9 @@ import type {
   ProxyDayPlan,
   Room,
   Subject,
+  Settings,
 } from "../lib/types";
+import { DEFAULT_SETTINGS } from "../lib/types";
 
 export const Route = createFileRoute("/proxy-review")({
   head: () => ({ meta: [{ title: "Proxy review — College Timetable" }] }),
@@ -28,8 +33,90 @@ function ProxyReviewPage() {
   const subjects = useCollection<Subject>("subjects");
   const batches = useCollection<Batch>("batches");
   const rooms = useCollection<Room>("rooms");
+  const settings = useSingleDoc<Settings>("settings", DEFAULT_SETTINGS);
   const [busy, setBusy] = useState("");
   const [message, setMessage] = useState("");
+  const [draftPlans, setDraftPlans] = useState<Record<string, ProxyDayPlan>>(
+    {},
+  );
+
+  const engine = {
+    subjects: subjects.items,
+    faculties: faculties.items,
+    rooms: rooms.items,
+    batches: batches.items,
+    labReservationRules: normalizeSettings(settings.doc as Partial<Settings>)
+      .labReservationRules,
+  };
+
+  const editSubstitute = (
+    plan: ProxyDayPlan,
+    change: ProxyDayPlan["changes"][number],
+    substituteFacultyId: string,
+  ) => {
+    const activePlan = draftPlans[plan.id] || plan;
+    const updatedPlan: ProxyDayPlan = {
+      ...activePlan,
+      entries: activePlan.entries.map((entry) =>
+        entry.id === change.entryId
+          ? {
+              ...entry,
+              facultyId: substituteFacultyId || change.originalFacultyId,
+            }
+          : entry,
+      ),
+      changes: activePlan.changes.map((item) => {
+        if (item.entryId !== change.entryId) return item;
+        if (!substituteFacultyId) {
+          const { substituteFacultyId: _substitute, ...rest } = item;
+          return {
+            ...rest,
+            status: "Unresolved" as const,
+            note: "No substitute selected during committee review",
+            reasons: ["No substitute selected"],
+          };
+        }
+        const { reasons: _reasons, suggestions: _suggestions, ...rest } = item;
+        return {
+          ...rest,
+          status: "Substituted" as const,
+          substituteFacultyId,
+          note: "Substitute updated during committee review",
+        };
+      }),
+      updatedAt: new Date().toISOString(),
+    };
+    setDraftPlans((current) => ({ ...current, [plan.id]: updatedPlan }));
+    setMessage("");
+  };
+
+  const savePlanEdits = async (plan: ProxyDayPlan) => {
+    const edited = draftPlans[plan.id];
+    if (!edited) return;
+    setBusy(`save:${plan.id}`);
+    setMessage("");
+    try {
+      await plans.update(plan.id, {
+        entries: edited.entries,
+        changes: edited.changes,
+        updatedAt: edited.updatedAt,
+      });
+      setDraftPlans((current) => {
+        const next = { ...current };
+        delete next[plan.id];
+        return next;
+      });
+      setMessage(
+        `Edits saved for ${plan.date}. You can still review before publishing.`,
+      );
+    } catch (cause) {
+      setMessage(
+        cause instanceof Error ? cause.message : "Could not save proxy edits.",
+      );
+    } finally {
+      setBusy("");
+    }
+  };
 
   const publishPlan = async (plan: ProxyDayPlan) => {
     if (
@@ -79,43 +166,60 @@ function ProxyReviewPage() {
 
       const { doc, writeBatch } = await import("firebase/firestore");
       const { db } = await import("../lib/firebase");
+      const { stripUndefined } = await import("../lib/firestore");
       const firestore = db();
       const batch = writeBatch(firestore);
       const updatedAt = new Date().toISOString();
       for (const old of schedules.items.filter(
         (item) => item.planId === plan.id && item.published,
       )) {
-        batch.set(doc(firestore, "facultyProxySchedules", old.id), {
-          tenantId: plan.tenantId,
-          planId: old.planId,
-          date: old.date,
-          day: old.day,
-          facultyId: old.facultyId,
-          lectures: old.lectures,
-          published: false,
-          updatedAt,
-        });
+        batch.set(
+          doc(firestore, "facultyProxySchedules", old.id),
+          stripUndefined({
+            tenantId: plan.tenantId,
+            planId: old.planId,
+            date: old.date,
+            day: old.day,
+            facultyId: old.facultyId,
+            lectures: old.lectures,
+            published: false,
+            updatedAt,
+          }),
+        );
       }
       for (const [facultyId, lectures] of byFaculty) {
         const id = `${plan.id}__${facultyId}`;
-        batch.set(doc(firestore, "facultyProxySchedules", id), {
-          tenantId: plan.tenantId,
-          planId: plan.id,
-          date: plan.date,
-          day: plan.day,
-          facultyId,
-          lectures,
-          published: true,
-          updatedAt,
-        });
+        batch.set(
+          doc(firestore, "facultyProxySchedules", id),
+          stripUndefined({
+            tenantId: plan.tenantId,
+            planId: plan.id,
+            date: plan.date,
+            day: plan.day,
+            facultyId,
+            lectures,
+            published: true,
+            updatedAt,
+          }),
+        );
       }
-      batch.update(doc(firestore, "proxyDayPlans", plan.id), {
-        status: "published",
-        reviewedAt: updatedAt,
-        reviewedBy: workspace.user?.uid || "",
-        updatedAt,
-      });
+      batch.update(
+        doc(firestore, "proxyDayPlans", plan.id),
+        stripUndefined({
+          entries: plan.entries,
+          changes: plan.changes,
+          status: "published",
+          reviewedAt: updatedAt,
+          reviewedBy: workspace.user?.uid || "",
+          updatedAt,
+        }),
+      );
       await batch.commit();
+      setDraftPlans((current) => {
+        const next = { ...current };
+        delete next[plan.id];
+        return next;
+      });
       setMessage(
         `Proxy timetable for ${plan.date} is published to the assigned faculty.`,
       );
@@ -169,7 +273,8 @@ function ProxyReviewPage() {
         <Card className="mb-6 p-5">
           <h2 className="mb-3 font-semibold">Waiting for committee review</h2>
           <div className="space-y-4">
-            {pendingPlans.map((plan) => {
+            {pendingPlans.map((savedPlan) => {
+              const plan = draftPlans[savedPlan.id] || savedPlan;
               const changed = plan.changes.filter(
                 (change) =>
                   change.status === "Substituted" ||
@@ -196,6 +301,17 @@ function ProxyReviewPage() {
                         unresolved
                       </p>
                     </div>
+                    {draftPlans[plan.id] && (
+                      <Button
+                        variant="secondary"
+                        disabled={!!busy || workspace.mode !== "cloud"}
+                        onClick={() => void savePlanEdits(plan)}
+                      >
+                        {busy === `save:${plan.id}`
+                          ? "Saving edits…"
+                          : "Save edits"}
+                      </Button>
+                    )}
                     <Button
                       disabled={!!busy || workspace.mode !== "cloud"}
                       onClick={() => void publishPlan(plan)}
@@ -207,6 +323,11 @@ function ProxyReviewPage() {
                   </div>
                   {changed.length > 0 ? (
                     <div className="mt-3 space-y-2">
+                      <p className="text-xs text-slate-500">
+                        Change a cover faculty below, then save edits or
+                        publish. Busy or unavailable choices are disabled; the
+                        main timetable stays unchanged.
+                      </p>
                       {changed.map((change) => {
                         const entry = plan.entries.find(
                           (item) => item.id === change.entryId,
@@ -226,6 +347,16 @@ function ProxyReviewPage() {
                         const room =
                           rooms.items.find((item) => item.id === entry?.roomId)
                             ?.name || "";
+                        const options = entry
+                          ? substituteOptions(
+                              engine,
+                              plan.entries,
+                              entry,
+                              plan.absentFacultyIds,
+                              plan.entries,
+                              { strategy: "least-load", excludeVisiting: true },
+                            )
+                          : [];
                         return (
                           <div
                             key={change.entryId}
@@ -241,23 +372,80 @@ function ProxyReviewPage() {
                                 : ""}{" "}
                               · {room}
                             </span>
-                            <span>
-                              {original} →{" "}
-                              {change.status === "Unresolved"
-                                ? "No substitute yet"
-                                : substitute}
-                            </span>
-                            <span
-                              className={
-                                change.status === "Unresolved"
-                                  ? "text-rose-700"
-                                  : "text-emerald-700"
-                              }
-                            >
-                              {change.status === "Unresolved"
-                                ? (change.reasons || []).join("; ")
-                                : change.note || "Ready for review"}
-                            </span>
+                            <div className="space-y-2">
+                              <p>
+                                {original} →{" "}
+                                {change.status === "Unresolved"
+                                  ? "No substitute yet"
+                                  : change.status === "Merged"
+                                    ? "Merged with another group"
+                                    : substitute}
+                              </p>
+                              {entry && change.status !== "Merged" && (
+                                <label className="block text-xs">
+                                  <span className="mb-1 block font-medium text-slate-600">
+                                    Edit substitute
+                                  </span>
+                                  <select
+                                    value={
+                                      change.status === "Unresolved"
+                                        ? ""
+                                        : change.substituteFacultyId || ""
+                                    }
+                                    disabled={
+                                      !!busy || workspace.mode !== "cloud"
+                                    }
+                                    onChange={(event) =>
+                                      editSubstitute(
+                                        plan,
+                                        change,
+                                        event.target.value,
+                                      )
+                                    }
+                                    className="w-full rounded border bg-white px-2 py-1.5 text-sm"
+                                  >
+                                    <option value="">
+                                      Leave unresolved / no cover
+                                    </option>
+                                    {change.substituteFacultyId && (
+                                      <option
+                                        value={change.substituteFacultyId}
+                                      >
+                                        Current: {substitute}
+                                      </option>
+                                    )}
+                                    {options.map((option) => (
+                                      <option
+                                        key={option.facultyId}
+                                        value={option.facultyId}
+                                        disabled={
+                                          option.state !== "ok" &&
+                                          option.state !== "warn"
+                                        }
+                                      >
+                                        {option.isUnsupervised
+                                          ? "Unsupervised lab cover"
+                                          : option.name}
+                                        {option.state !== "ok"
+                                          ? ` — ${option.message}`
+                                          : ""}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                              )}
+                              <p
+                                className={
+                                  change.status === "Unresolved"
+                                    ? "text-xs text-rose-700"
+                                    : "text-xs text-emerald-700"
+                                }
+                              >
+                                {change.status === "Unresolved"
+                                  ? (change.reasons || []).join("; ")
+                                  : change.note || "Ready for review"}
+                              </p>
+                            </div>
                           </div>
                         );
                       })}
