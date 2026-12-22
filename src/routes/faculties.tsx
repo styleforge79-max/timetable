@@ -113,6 +113,8 @@ function FacultiesPage() {
   const [inviteShareStatus, setInviteShareStatus] = useState("");
   const [inviteError, setInviteError] = useState("");
   const [leaveError, setLeaveError] = useState("");
+  const [preferenceConfigError, setPreferenceConfigError] = useState("");
+  const [savingPreferenceConfig, setSavingPreferenceConfig] = useState(false);
   const [name, setName] = useState("");
   const [shift, setShift] = useState<ShiftType>("Morning");
   const [maxCredits, setMaxCredits] = useState<number>(20);
@@ -124,6 +126,24 @@ function FacultiesPage() {
     request: FacultyLeaveRequest,
     status: "approved" | "rejected",
   ) => {
+    if (
+      workspace.mode === "cloud" &&
+      status === "approved" &&
+      workspace.tenant?.role !== "admin"
+    ) {
+      setLeaveError("Only the principal can approve leave requests.");
+      return;
+    }
+    if (
+      workspace.mode === "cloud" &&
+      workspace.tenant?.role !== "admin" &&
+      !workspace.tenant?.canManageTimetable
+    ) {
+      setLeaveError(
+        "Only the principal or timetable committee can review leave requests.",
+      );
+      return;
+    }
     setLeaveError("");
     try {
       if (status === "approved") {
@@ -221,6 +241,55 @@ function FacultiesPage() {
         title="Faculties & Staff Access"
         subtitle="Manage faculty workload, availability, staff invitations, and leave requests."
       />
+      {workspace.mode === "cloud" &&
+        (workspace.tenant?.role === "admin" ||
+          workspace.tenant?.canManageTimetable) && (
+          <Card className="mb-6 p-5">
+            <h2 className="font-semibold">Faculty assignment preferences</h2>
+            <p className="mb-3 mt-1 text-sm text-slate-600">
+              When enabled, faculty can request subject, class and credit
+              assignments. The principal or timetable committee reviews
+              requests; assignments remain controlled by authorized managers.
+            </p>
+            {preferenceConfigError && (
+              <p className="mb-2 text-sm text-rose-700">
+                {preferenceConfigError}
+              </p>
+            )}
+            <label className="flex items-center gap-3 text-sm">
+              <input
+                type="checkbox"
+                checked={
+                  workspace.tenant.allowFacultyAssignmentRequests === true
+                }
+                disabled={savingPreferenceConfig}
+                onChange={async (event) => {
+                  const tenant = workspace.tenant;
+                  if (!tenant) return;
+                  setSavingPreferenceConfig(true);
+                  setPreferenceConfigError("");
+                  try {
+                    await workspace.updateWorkspace({
+                      name: tenant.name,
+                      institutionType: tenant.institutionType,
+                      academicYear: tenant.academicYear,
+                      allowFacultyAssignmentRequests: event.target.checked,
+                    });
+                  } catch (cause) {
+                    setPreferenceConfigError(
+                      cause instanceof Error
+                        ? cause.message
+                        : "Could not update this setting.",
+                    );
+                  } finally {
+                    setSavingPreferenceConfig(false);
+                  }
+                }}
+              />
+              Allow faculty to submit assignment preferences
+            </label>
+          </Card>
+        )}
       <Card className="mb-6 p-5 border-indigo-200">
         <h2 className="font-semibold">Invite a faculty member</h2>
         <p className="mb-4 mt-1 text-xs text-slate-500">
@@ -365,178 +434,194 @@ function FacultiesPage() {
           ))}
         </div>
       </Card>
-      {workspace.mode === "cloud" && workspace.tenant?.role === "admin" && (
-        <Card className="mb-6 p-5">
-          <h2 className="font-semibold">College administrator (Principal)</h2>
-          <p className="mb-3 mt-1 text-xs text-slate-500">
-            Invite the principal as faculty first, then assign the College
-            administrator role here. Their faculty profile remains linked so
-            they can also teach and use the faculty timetable.
-          </p>
-          {roleError && (
-            <p className="mb-2 text-sm text-rose-700">{roleError}</p>
-          )}
-          <div className="space-y-2">
-            {members.map((member) => (
-              <label
-                key={member.uid}
-                className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm"
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block font-medium">
-                    {items.find((item) => item.id === member.facultyId)?.name ||
-                      member.email ||
-                      "Workspace member"}
-                  </span>
-                  <span className="text-xs text-slate-500">
-                    {member.email || member.uid}
-                  </span>
-                </span>
-                <select
-                  aria-label={`Faculty profile for ${member.email || member.uid}`}
-                  value={member.facultyId || ""}
-                  onChange={(event) => {
-                    setRoleError("");
-                    void setFacultyProfile(
-                      member.uid,
-                      event.target.value,
-                    ).catch((cause) =>
-                      setRoleError(
-                        cause instanceof Error
-                          ? cause.message
-                          : "Could not link the faculty profile.",
-                      ),
-                    );
-                  }}
-                  className="rounded border bg-white px-2 py-1"
-                >
-                  <option value="">No faculty profile</option>
-                  {items.map((faculty) => (
-                    <option
-                      key={faculty.id}
-                      value={faculty.id}
-                      disabled={members.some(
-                        (other) =>
-                          other.uid !== member.uid &&
-                          other.facultyId === faculty.id,
-                      )}
-                    >
-                      {faculty.name}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  aria-label={`Role for ${member.email || member.uid}`}
-                  value={member.role}
-                  disabled={member.uid === workspace.user?.uid}
-                  onChange={(event) => {
-                    setRoleError("");
-                    void setMemberRole(
-                      member.uid,
-                      event.target.value as "admin" | "faculty",
-                    ).catch((cause) =>
-                      setRoleError(
-                        cause instanceof Error
-                          ? cause.message
-                          : "Could not update the account role.",
-                      ),
-                    );
-                  }}
-                  className="rounded border bg-white px-2 py-1"
-                >
-                  <option value="admin">College administrator</option>
-                  <option value="faculty">Faculty</option>
-                </select>
-                {member.facultyId && (
-                  <span className="w-full text-xs text-emerald-700">
-                    Linked to faculty profile — can teach
-                  </span>
-                )}
-              </label>
-            ))}
-            {membersReady && !members.length && (
-              <p className="text-sm text-slate-500">
-                No college members are linked yet. Invite the principal and
-                faculty first.
-              </p>
+      {workspace.mode === "cloud" &&
+        (workspace.tenant?.role === "admin" ||
+          workspace.tenant?.canManageTimetable) && (
+          <Card className="mb-6 p-5">
+            <h2 className="font-semibold">
+              Workspace roles & faculty profiles
+            </h2>
+            <p className="mb-3 mt-1 text-xs text-slate-500">
+              Link members to faculty profiles and manage college account roles.
+              Committee members can manage roles but cannot promote their own
+              account to principal.
+            </p>
+            {roleError && (
+              <p className="mb-2 text-sm text-rose-700">{roleError}</p>
             )}
-          </div>
-        </Card>
-      )}
-      {workspace.mode === "cloud" && workspace.tenant?.role === "admin" && (
-        <Card className="mb-6 p-5">
-          <h2 className="font-semibold">Timetable committee</h2>
-          <p className="mb-3 mt-1 text-xs text-slate-500">
-            Give up to three invited faculty members permission to review and
-            publish proxy plans. They cannot edit the college's main timetable
-            or manage faculty records.
-          </p>
-          {membersError && (
-            <p className="mb-2 text-sm text-rose-700">{membersError}</p>
-          )}
-          {committeeError && (
-            <p className="mb-2 text-sm text-rose-700">{committeeError}</p>
-          )}
-          <div className="space-y-2">
-            {members
-              .filter((member) => member.role === "faculty" && member.facultyId)
-              .map((member) => {
-                const facultyName =
-                  items.find((item) => item.id === member.facultyId)?.name ||
-                  "Faculty profile";
-                return (
-                  <label
-                    key={member.uid}
-                    className="flex items-center gap-3 rounded-md border p-3 text-sm"
+            <div className="space-y-2">
+              {members.map((member) => (
+                <label
+                  key={member.uid}
+                  className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block font-medium">
+                      {items.find((item) => item.id === member.facultyId)
+                        ?.name ||
+                        member.email ||
+                        "Workspace member"}
+                    </span>
+                    <span className="text-xs text-slate-500">
+                      {member.email || member.uid}
+                    </span>
+                  </span>
+                  <select
+                    aria-label={`Faculty profile for ${member.email || member.uid}`}
+                    value={member.facultyId || ""}
+                    onChange={(event) => {
+                      setRoleError("");
+                      void setFacultyProfile(
+                        member.uid,
+                        event.target.value,
+                      ).catch((cause) =>
+                        setRoleError(
+                          cause instanceof Error
+                            ? cause.message
+                            : "Could not link the faculty profile.",
+                        ),
+                      );
+                    }}
+                    className="rounded border bg-white px-2 py-1"
                   >
-                    <input
-                      type="checkbox"
-                      checked={member.canManageProxy === true}
-                      onChange={(event) => {
-                        setCommitteeError("");
-                        void setProxyCommittee(
-                          member.uid,
-                          event.target.checked,
-                        ).catch((cause) =>
-                          setCommitteeError(
-                            cause instanceof Error
-                              ? cause.message
-                              : "Could not update committee access.",
-                          ),
-                        );
-                      }}
-                    />
-                    <span className="font-medium">{facultyName}</span>
-                    <span className="text-slate-500">{member.email || ""}</span>
-                    {member.canManageProxy && (
-                      <span className="ml-auto rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">
-                        Proxy committee
-                      </span>
-                    )}
-                  </label>
-                );
-              })}
-            {!membersReady && (
-              <p className="text-sm text-slate-500">
-                Loading invited faculty accounts…
-              </p>
-            )}
-            {membersReady &&
-              !members.some(
-                (member) => member.role === "faculty" && member.facultyId,
-              ) && (
+                    <option value="">No faculty profile</option>
+                    {items.map((faculty) => (
+                      <option
+                        key={faculty.id}
+                        value={faculty.id}
+                        disabled={members.some(
+                          (other) =>
+                            other.uid !== member.uid &&
+                            other.facultyId === faculty.id,
+                        )}
+                      >
+                        {faculty.name}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label={`Role for ${member.email || member.uid}`}
+                    value={member.role}
+                    disabled={member.uid === workspace.user?.uid}
+                    onChange={(event) => {
+                      setRoleError("");
+                      void setMemberRole(
+                        member.uid,
+                        event.target.value as "admin" | "faculty",
+                      ).catch((cause) =>
+                        setRoleError(
+                          cause instanceof Error
+                            ? cause.message
+                            : "Could not update the account role.",
+                        ),
+                      );
+                    }}
+                    className="rounded border bg-white px-2 py-1"
+                  >
+                    <option value="admin">College administrator</option>
+                    <option value="faculty">Faculty</option>
+                  </select>
+                  {member.facultyId && (
+                    <span className="w-full text-xs text-emerald-700">
+                      Linked to faculty profile — can teach
+                    </span>
+                  )}
+                </label>
+              ))}
+              {membersReady && !members.length && (
                 <p className="text-sm text-slate-500">
-                  Invite faculty first; their accounts will appear here.
+                  No college members are linked yet. Invite the principal and
+                  faculty first.
                 </p>
               )}
-          </div>
-        </Card>
-      )}
+            </div>
+          </Card>
+        )}
+      {workspace.mode === "cloud" &&
+        (workspace.tenant?.role === "admin" ||
+          workspace.tenant?.canManageTimetable) && (
+          <Card className="mb-6 p-5">
+            <h2 className="font-semibold">Timetable committee</h2>
+            <p className="mb-3 mt-1 text-xs text-slate-500">
+              Assign up to three faculty members to the timetable committee.
+              They can manage college data and timetables, but cannot approve or
+              reject faculty leave requests.
+            </p>
+            {membersError && (
+              <p className="mb-2 text-sm text-rose-700">{membersError}</p>
+            )}
+            {committeeError && (
+              <p className="mb-2 text-sm text-rose-700">{committeeError}</p>
+            )}
+            <div className="space-y-2">
+              {members
+                .filter(
+                  (member) => member.role === "faculty" && member.facultyId,
+                )
+                .map((member) => {
+                  const facultyName =
+                    items.find((item) => item.id === member.facultyId)?.name ||
+                    "Faculty profile";
+                  return (
+                    <label
+                      key={member.uid}
+                      className="flex items-center gap-3 rounded-md border p-3 text-sm"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={
+                          member.canManageTimetable === true ||
+                          member.canManageProxy === true
+                        }
+                        onChange={(event) => {
+                          setCommitteeError("");
+                          void setProxyCommittee(
+                            member.uid,
+                            event.target.checked,
+                          ).catch((cause) =>
+                            setCommitteeError(
+                              cause instanceof Error
+                                ? cause.message
+                                : "Could not update committee access.",
+                            ),
+                          );
+                        }}
+                      />
+                      <span className="font-medium">{facultyName}</span>
+                      <span className="text-slate-500">
+                        {member.email || ""}
+                      </span>
+                      {(member.canManageTimetable || member.canManageProxy) && (
+                        <span className="ml-auto rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">
+                          Timetable committee
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              {!membersReady && (
+                <p className="text-sm text-slate-500">
+                  Loading invited faculty accounts…
+                </p>
+              )}
+              {membersReady &&
+                !members.some(
+                  (member) => member.role === "faculty" && member.facultyId,
+                ) && (
+                  <p className="text-sm text-slate-500">
+                    Invite faculty first; their accounts will appear here.
+                  </p>
+                )}
+            </div>
+          </Card>
+        )}
       <Card className="p-5 mb-6">
         <h2 className="font-semibold">Faculty leave requests</h2>
         <p className="mb-3 mt-1 text-xs text-slate-500">
-          After approval, a date-specific proxy plan is generated from the
-          published timetable and sent to the timetable committee for review.
+          Only the principal can approve leave; timetable committee members may
+          reject requests but cannot approve them. Approved leave creates a
+          date-specific proxy plan from the published timetable for committee
+          review.
         </p>
         {workspace.mode === "cloud" &&
           publications.ready &&
@@ -566,29 +651,34 @@ function FacultiesPage() {
                 </div>
                 <div className="flex items-center gap-2">
                   <span className="text-xs capitalize">{request.status}</span>
-                  {request.status === "pending" && (
-                    <>
-                      <Button
-                        variant="secondary"
-                        onClick={() =>
-                          void reviewLeaveRequest(request, "rejected")
-                        }
-                      >
-                        Reject
-                      </Button>
-                      <Button
-                        disabled={
-                          workspace.mode === "cloud" &&
-                          (!publications.ready || !publications.items.length)
-                        }
-                        onClick={() =>
-                          void reviewLeaveRequest(request, "approved")
-                        }
-                      >
-                        Approve
-                      </Button>
-                    </>
-                  )}
+                  {request.status === "pending" &&
+                    (workspace.tenant?.role === "admin" ||
+                      workspace.tenant?.canManageTimetable) && (
+                      <>
+                        <Button
+                          variant="secondary"
+                          onClick={() =>
+                            void reviewLeaveRequest(request, "rejected")
+                          }
+                        >
+                          Reject
+                        </Button>
+                        {workspace.tenant?.role === "admin" && (
+                          <Button
+                            disabled={
+                              workspace.mode === "cloud" &&
+                              (!publications.ready ||
+                                !publications.items.length)
+                            }
+                            onClick={() =>
+                              void reviewLeaveRequest(request, "approved")
+                            }
+                          >
+                            Approve
+                          </Button>
+                        )}
+                      </>
+                    )}
                 </div>
               </div>
             );

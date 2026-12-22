@@ -606,7 +606,11 @@ function TimetablePage() {
         )
           await facultySchedules.remove(shared.id);
       }
-      if (keepPublished && workspace.tenant?.role === "admin") {
+      if (
+        keepPublished &&
+        (workspace.tenant?.role === "admin" ||
+          workspace.tenant?.canManageTimetable)
+      ) {
         await timetablePublications.add(
           {
             tenantId: workspace.tenant.id,

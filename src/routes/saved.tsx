@@ -112,7 +112,11 @@ function SavedPage() {
 
   const publishedTimetableId = publications.items[0]?.timetableId || "";
   const publishTimetable = async (t: SavedTimetable) => {
-    if (workspace.mode !== "cloud" || workspace.tenant?.role !== "admin") {
+    if (
+      workspace.mode !== "cloud" ||
+      (workspace.tenant?.role !== "admin" &&
+        !workspace.tenant?.canManageTimetable)
+    ) {
       setStatus(
         "Sign in as an institution administrator to publish a timetable.",
       );

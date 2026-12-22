@@ -17,6 +17,9 @@ import {
   type FacultyLeaveRequest,
   type FacultyScheduleShare,
   type FacultyProxySchedule,
+  type FacultyAssignmentPreference,
+  type Subject,
+  type Batch,
   type Day,
 } from "../lib/types";
 
@@ -38,6 +41,16 @@ function FacultyWorkspacePage() {
   const proxySchedules = useCollection<FacultyProxySchedule>(
     "facultyProxySchedules",
   );
+  const subjectsCollection = useCollection<Subject>("subjects");
+  const batchesCollection = useCollection<Batch>("batches");
+  const assignmentPreferences = useCollection<FacultyAssignmentPreference>(
+    "facultyAssignmentPreferences",
+  );
+  const [preferenceSubjectId, setPreferenceSubjectId] = useState("");
+  const [preferenceDivision, setPreferenceDivision] = useState("");
+  const [preferenceGroup, setPreferenceGroup] = useState("");
+  const [preferenceTheory, setPreferenceTheory] = useState(0);
+  const [preferencePractical, setPreferencePractical] = useState(0);
   const [previewFacultyId, setPreviewFacultyId] = useState("");
   const [day, setDay] = useState<Day>("Mon");
   const [start, setStart] = useState("08:00");
@@ -90,12 +103,60 @@ function FacultyWorkspacePage() {
   const ownRequests = requestsCollection.items
     .filter((request) => request.facultyId === activeFacultyId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const ownAssignmentPreferences = assignmentPreferences.items
+    .filter((item) => item.facultyId === activeFacultyId)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const preferenceSubject = subjectsCollection.items.find(
+    (item) => item.id === preferenceSubjectId,
+  );
+  const preferenceBatch = batchesCollection.items.find(
+    (item) => item.id === preferenceSubject?.batchId,
+  );
   const ownProxySchedules = proxySchedules.items
     .filter(
       (schedule) =>
         schedule.facultyId === activeFacultyId && schedule.published,
     )
     .sort((a, b) => a.date.localeCompare(b.date));
+
+  const submitAssignmentPreference = async () => {
+    if (
+      !faculty ||
+      !preferenceSubject ||
+      preferenceTheory < 0 ||
+      preferencePractical < 0 ||
+      (preferenceTheory === 0 && preferencePractical === 0)
+    ) {
+      setMessage("Choose a subject/class and request at least one credit.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await assignmentPreferences.add({
+        facultyId: faculty.id,
+        subjectId: preferenceSubject.id,
+        batchId: preferenceSubject.batchId,
+        semester: preferenceSubject.semester || "",
+        divisionName: preferenceDivision,
+        group: preferenceGroup,
+        theory: Math.floor(preferenceTheory),
+        practical: Math.floor(preferencePractical),
+        status: "pending",
+        createdAt: new Date().toISOString(),
+      });
+      setMessage("Assignment preference sent for principal/committee review.");
+      setPreferenceTheory(0);
+      setPreferencePractical(0);
+    } catch (cause) {
+      setMessage(
+        cause instanceof Error
+          ? cause.message
+          : "Could not submit assignment preference.",
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const addAvailability = async () => {
     if (!faculty || start >= end) {
@@ -204,12 +265,14 @@ function FacultyWorkspacePage() {
             cloud mode, faculty accounts are restricted to their own records.
           </Card>
         )}
-        {workspace.tenant?.role === "admin" && workspace.mode === "cloud" && (
-          <Card className="mb-5 p-4 text-sm text-indigo-900 border-indigo-200 bg-indigo-50">
-            Administrator preview. Faculty accounts see only their own schedule,
-            availability and leave requests.
-          </Card>
-        )}
+        {(workspace.tenant?.role === "admin" ||
+          workspace.tenant?.canManageTimetable) &&
+          workspace.mode === "cloud" && (
+            <Card className="mb-5 p-4 text-sm text-indigo-900 border-indigo-200 bg-indigo-50">
+              Administrator/committee preview. Faculty accounts see only their
+              own schedule, availability and leave requests.
+            </Card>
+          )}
 
         {!isFacultyAccount && facultyCollection.items.length > 0 && (
           <div className="mb-5 max-w-sm">
@@ -251,6 +314,146 @@ function FacultyWorkspacePage() {
                 </span>
               </div>
             </Card>
+
+            {(workspace.tenant?.allowFacultyAssignmentRequests ||
+              ownAssignmentPreferences.length > 0) && (
+              <Card className="mb-5 p-5">
+                <h2 className="mb-1 font-semibold">Assignment preferences</h2>
+                <p className="mb-3 text-sm text-slate-600">
+                  Request subjects, classes and weekly credits. The principal or
+                  timetable committee reviews each request; this does not assign
+                  workload until an authorized manager applies it.
+                </p>
+                {isFacultyAccount &&
+                  workspace.tenant?.allowFacultyAssignmentRequests && (
+                    <div className="grid gap-3 md:grid-cols-2">
+                      <Select
+                        label="Subject"
+                        value={preferenceSubjectId}
+                        onChange={(event) => {
+                          setPreferenceSubjectId(event.target.value);
+                          setPreferenceDivision("");
+                          setPreferenceGroup("");
+                        }}
+                      >
+                        <option value="">Choose subject…</option>
+                        {subjectsCollection.items.map((subject) => (
+                          <option key={subject.id} value={subject.id}>
+                            {subject.code ? `${subject.code} · ` : ""}
+                            {subject.name}
+                          </option>
+                        ))}
+                      </Select>
+                      <Select
+                        label="Class / division"
+                        value={preferenceDivision}
+                        onChange={(event) =>
+                          setPreferenceDivision(event.target.value)
+                        }
+                      >
+                        <option value="">All divisions</option>
+                        {(preferenceBatch?.divisions || []).map((division) => (
+                          <option key={division.name} value={division.name}>
+                            {division.name}
+                          </option>
+                        ))}
+                      </Select>
+                      <Select
+                        label="Group / course"
+                        value={preferenceGroup}
+                        onChange={(event) =>
+                          setPreferenceGroup(event.target.value)
+                        }
+                      >
+                        <option value="">Entire division</option>
+                        {(preferenceBatch?.divisions || [])
+                          .filter(
+                            (division) =>
+                              !preferenceDivision ||
+                              division.name === preferenceDivision,
+                          )
+                          .flatMap((division) => division.courses)
+                          .filter(
+                            (group, index, groups) =>
+                              groups.indexOf(group) === index,
+                          )
+                          .map((group) => (
+                            <option key={group} value={group}>
+                              {group}
+                            </option>
+                          ))}
+                      </Select>
+                      <div className="grid grid-cols-2 gap-3">
+                        <TextField
+                          label="Theory credits / week"
+                          type="number"
+                          min={0}
+                          max={40}
+                          value={preferenceTheory}
+                          onChange={(event) =>
+                            setPreferenceTheory(Number(event.target.value))
+                          }
+                        />
+                        <TextField
+                          label="Practical credits / week"
+                          type="number"
+                          min={0}
+                          max={40}
+                          value={preferencePractical}
+                          onChange={(event) =>
+                            setPreferencePractical(Number(event.target.value))
+                          }
+                        />
+                      </div>
+                      <Button
+                        disabled={busy || !preferenceSubject}
+                        onClick={() => void submitAssignmentPreference()}
+                      >
+                        Submit preference
+                      </Button>
+                    </div>
+                  )}
+                {!workspace.tenant?.allowFacultyAssignmentRequests && (
+                  <p className="text-sm text-slate-500">
+                    New assignment preference requests are currently disabled by
+                    the college.
+                  </p>
+                )}
+                <div className="mt-4 space-y-2">
+                  {ownAssignmentPreferences.map((request) => (
+                    <div
+                      key={request.id}
+                      className="rounded border p-3 text-sm"
+                    >
+                      <b>
+                        {subjectsCollection.items.find(
+                          (subject) => subject.id === request.subjectId,
+                        )?.name || "Subject"}
+                      </b>
+                      <span>
+                        {" "}
+                        · {request.divisionName || "All divisions"} ·{" "}
+                        {request.group || "Entire division"} · T{request.theory}
+                        /P{request.practical}
+                      </span>
+                      <span className="ml-2 rounded-full bg-slate-100 px-2 py-1 text-xs capitalize">
+                        {request.status}
+                      </span>
+                      {request.reviewNote && (
+                        <p className="mt-1 text-xs text-slate-600">
+                          {request.reviewNote}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                  {!ownAssignmentPreferences.length && (
+                    <p className="text-sm text-slate-500">
+                      No assignment preferences submitted.
+                    </p>
+                  )}
+                </div>
+              </Card>
+            )}
 
             <Card className="mb-5 p-5">
               <h2 className="mb-3 font-semibold">My timetable</h2>

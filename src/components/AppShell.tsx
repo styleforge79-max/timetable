@@ -418,6 +418,10 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [creatingCollege, setCreatingCollege] = useState(false);
   const isPlatformDashboard =
     workspace.isPlatformAdmin && pathname === "/platform";
+  const isTenantManager =
+    workspace.tenant?.role === "admin" ||
+    workspace.tenant?.canManageTimetable === true ||
+    workspace.tenant?.canManageProxy === true;
   const navItems = workspace.isPlatformAdmin
     ? isPlatformDashboard
       ? [{ to: "/platform", label: "Platform dashboard" }]
@@ -446,18 +450,14 @@ export function AppShell({ children }: { children: ReactNode }) {
     return <WorkspaceAccess />;
   if (
     workspace.mode === "cloud" &&
-    workspace.tenant?.role !== "admin" &&
+    !isTenantManager &&
     workspace.tenant?.canManageProxy &&
     pathname === "/proxy-review"
   )
     return <div className="min-h-screen bg-slate-50">{children}</div>;
-  if (
-    workspace.mode === "cloud" &&
-    workspace.tenant?.role !== "admin" &&
-    pathname === "/faculty"
-  )
+  if (workspace.mode === "cloud" && !isTenantManager && pathname === "/faculty")
     return <div className="min-h-screen bg-slate-50">{children}</div>;
-  if (workspace.mode === "cloud" && workspace.tenant?.role !== "admin")
+  if (workspace.mode === "cloud" && !isTenantManager)
     return (
       <main className="min-h-screen bg-slate-50 p-6 flex items-center justify-center">
         <section className="max-w-lg rounded-xl border bg-white p-6 shadow-sm">

@@ -22,10 +22,19 @@ service cloud.firestore {
       return signedIn() && exists(memberPath(tenantId, request.auth.uid));
     }
 
-    function tenantAdmin(tenantId) {
+    function tenantPrincipal(tenantId) {
       return platformAdmin()
         || (tenantMember(tenantId)
           && get(memberPath(tenantId, request.auth.uid)).data.role == 'admin');
+    }
+
+    // Timetable committee members have principal-like workspace access. Leave
+    // approval and self-promotion to principal remain principal-only.
+    function tenantAdmin(tenantId) {
+      return tenantPrincipal(tenantId)
+        || (tenantMember(tenantId)
+          && (get(memberPath(tenantId, request.auth.uid)).data.canManageTimetable == true
+            || get(memberPath(tenantId, request.auth.uid)).data.canManageProxy == true));
     }
 
     function tenantProxyManager(tenantId) {
@@ -80,9 +89,16 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.email == request.auth.token.email
             && getAfter(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.status == 'accepted'
             && getAfter(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.claimedBy == request.auth.uid)
-          || tenantAdmin(tenantId)
+          || tenantPrincipal(tenantId)
         );
-        allow update, delete: if tenantAdmin(tenantId);
+        allow update: if tenantAdmin(tenantId)
+          && request.resource.data.role in ['admin', 'faculty']
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['role', 'facultyId', 'canManageProxy', 'canManageTimetable'])
+          && (userId != request.auth.uid
+            || request.resource.data.role != 'admin'
+            || tenantPrincipal(tenantId));
+        allow delete: if tenantAdmin(tenantId);
       }
     }
 
@@ -205,6 +221,25 @@ service cloud.firestore {
         && tenantAdmin(resource.data.tenantId);
     }
 
+    match /facultyAssignmentPreferences/{preferenceId} {
+      allow get, list: if resource.data.tenantId is string
+        && (tenantAdmin(resource.data.tenantId)
+          || ownFacultyRecord(resource.data.tenantId, resource.data.facultyId));
+      allow create: if request.resource.data.tenantId is string
+        && request.resource.data.facultyId is string
+        && ownFacultyRecord(request.resource.data.tenantId, request.resource.data.facultyId)
+        && request.resource.data.status == 'pending'
+        && get(/databases/$(database)/documents/tenants/$(request.resource.data.tenantId)).data.allowFacultyAssignmentRequests == true;
+      allow update: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId)
+        && request.resource.data.tenantId == resource.data.tenantId
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['status', 'reviewedAt', 'reviewedBy', 'reviewNote'])
+        && request.resource.data.status in ['approved', 'rejected'];
+      allow delete: if resource.data.tenantId is string
+        && tenantPrincipal(resource.data.tenantId);
+    }
+
     match /facultyLeaveRequests/{requestId} {
       allow get, list: if (resource.data.tenantId is string
           && tenantAdmin(resource.data.tenantId))
@@ -215,10 +250,15 @@ service cloud.firestore {
         && request.resource.data.facultyId is string
         && ownFacultyRecord(request.resource.data.tenantId, request.resource.data.facultyId);
       allow update: if resource.data.tenantId is string
-        && tenantAdmin(resource.data.tenantId)
-        && request.resource.data.tenantId == resource.data.tenantId;
+        && request.resource.data.tenantId == resource.data.tenantId
+        && (tenantPrincipal(resource.data.tenantId)
+          || (tenantAdmin(resource.data.tenantId)
+            && resource.data.status == 'pending'
+            && request.resource.data.status == 'rejected'
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'reviewedAt', 'reviewedBy'])));
       allow delete: if resource.data.tenantId is string
-        && tenantAdmin(resource.data.tenantId);
+        && tenantPrincipal(resource.data.tenantId);
     }
 
     // Legacy top-level app collections remain tenant-tagged for backward-compatible
@@ -232,6 +272,7 @@ service cloud.firestore {
           && collectionName != 'facultyInvites'
           && collectionName != 'faculties'
           && collectionName != 'facultySchedules'
+          && collectionName != 'facultyAssignmentPreferences'
           && collectionName != 'facultyLeaveRequests'
           && collectionName != 'timetablePublications'
           && collectionName != 'proxyDayPlans'

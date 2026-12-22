@@ -94,6 +94,24 @@ export interface Subject {
   parallelWithId?: string;
 }
 
+/** Faculty-proposed subject/class workload awaiting an authorized review. */
+export interface FacultyAssignmentPreference {
+  id: string;
+  facultyId: string;
+  subjectId: string;
+  batchId: string;
+  semester: string;
+  divisionName: string;
+  group: string;
+  theory: number;
+  practical: number;
+  status: "pending" | "approved" | "rejected";
+  createdAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+  reviewNote?: string;
+}
+
 export type ShiftType = "Morning" | "Afternoon" | "Visiting";
 
 export interface FacultyAvailabilityWindow {

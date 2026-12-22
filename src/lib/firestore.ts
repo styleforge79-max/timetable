@@ -44,6 +44,7 @@ export function subscribe<T>(
       "facultySchedules",
       "facultyLeaveRequests",
       "facultyProxySchedules",
+      "facultyAssignmentPreferences",
     ].includes(name)
   )
     filters.push(where("facultyId", "==", facultyId));

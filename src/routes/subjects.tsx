@@ -18,7 +18,9 @@ import type {
   SubjectAssignment,
   SubjectPriority,
   SubjectType,
+  FacultyAssignmentPreference,
 } from "../lib/types";
+import { useTenant } from "../lib/tenantContext";
 
 export const Route = createFileRoute("/subjects")({
   head: () => ({
@@ -50,6 +52,7 @@ interface SubjectForm {
   theoryCredits: number;
   practicalCredits: number;
   batchId: string;
+  semester: string;
   parallelWithId: string;
   assignments: SubjectAssignment[];
 }
@@ -69,6 +72,7 @@ const EMPTY: SubjectForm = {
   theoryCredits: 0,
   practicalCredits: 0,
   batchId: "",
+  semester: "",
   parallelWithId: "",
   assignments: [{ ...EMPTY_ROW }],
 };
@@ -99,6 +103,7 @@ function toSubject(form: SubjectForm): Omit<Subject, "id"> {
       Math.floor(Number(form.practicalCredits) || 0),
     ),
     batchId: form.batchId,
+    semester: form.semester.trim(),
     divisionName: "",
     subGroup: "",
     assignments: rows,
@@ -178,9 +183,33 @@ function SubjectsPage() {
   const subjects = useCollection<Subject>("subjects");
   const batches = useCollection<Batch>("batches");
   const faculties = useCollection<Faculty>("faculties");
-
+  const preferences = useCollection<FacultyAssignmentPreference>(
+    "facultyAssignmentPreferences",
+  );
+  const workspace = useTenant();
   const [form, setForm] = useState<SubjectForm>(EMPTY);
   const [editing, setEditing] = useState<Subject | null>(null);
+  const [preferenceReviewError, setPreferenceReviewError] = useState("");
+
+  const reviewPreference = async (
+    preference: FacultyAssignmentPreference,
+    status: "approved" | "rejected",
+  ) => {
+    setPreferenceReviewError("");
+    try {
+      await preferences.update(preference.id, {
+        status,
+        reviewedAt: new Date().toISOString(),
+        reviewedBy: workspace.user?.uid || "",
+      });
+    } catch (cause) {
+      setPreferenceReviewError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not review the request.",
+      );
+    }
+  };
 
   const handleAdd = async () => {
     const err = validate(form);
@@ -213,6 +242,75 @@ function SubjectsPage() {
           <Button onClick={handleAdd}>Save Subject</Button>
         </div>
       </Card>
+
+      {(workspace.tenant?.allowFacultyAssignmentRequests ||
+        preferences.items.some((item) => item.status === "pending")) && (
+        <Card className="mb-6 p-5">
+          <h2 className="mb-2 font-semibold">
+            Faculty assignment preference review
+          </h2>
+          <p className="mb-3 text-sm text-slate-600">
+            Approving records the faculty preference as accepted. Authorized
+            managers still apply or adjust actual workload in Subject
+            Configuration.
+          </p>
+          {preferenceReviewError && (
+            <p className="mb-2 text-sm text-rose-700">
+              {preferenceReviewError}
+            </p>
+          )}
+          <div className="space-y-2">
+            {preferences.items
+              .filter((item) => item.status === "pending")
+              .map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center gap-3 rounded border p-3 text-sm"
+                >
+                  <div className="min-w-0 flex-1">
+                    <b>
+                      {faculties.items.find(
+                        (faculty) => faculty.id === item.facultyId,
+                      )?.name || "Faculty"}
+                    </b>
+                    <span> requests </span>
+                    <b>
+                      {subjects.items.find(
+                        (subject) => subject.id === item.subjectId,
+                      )?.name || "Subject"}
+                    </b>
+                    <span>
+                      {" "}
+                      ·{" "}
+                      {batches.items.find((batch) => batch.id === item.batchId)
+                        ?.name || "Class"}
+                      {item.semester ? ` / ${item.semester}` : ""} ·{" "}
+                      {item.divisionName || "All divisions"} ·{" "}
+                      {item.group || "Entire division"} · T{item.theory}/P
+                      {item.practical}
+                    </span>
+                  </div>
+                  <Button
+                    variant="secondary"
+                    onClick={() => void reviewPreference(item, "rejected")}
+                  >
+                    Reject
+                  </Button>
+                  <Button
+                    onClick={() => void reviewPreference(item, "approved")}
+                  >
+                    Approve
+                  </Button>
+                </div>
+              ))}
+            {!preferences.items.some((item) => item.status === "pending") && (
+              <p className="text-sm text-slate-500">
+                No pending assignment preferences.
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
 
       <Card>
         <table className="w-full text-sm">
@@ -425,6 +523,13 @@ function SubjectFormFields({
             </option>
           ))}
         </Select>
+        <TextField
+          label="Semester"
+          value={form.semester}
+          onChange={(e) => setForm({ ...form, semester: e.target.value })}
+          placeholder="e.g. Semester 3"
+          maxLength={40}
+        />
 
         <TextField
           label="Theory Lectures / week"
@@ -647,6 +752,7 @@ function EditSubjectModal({
     theoryCredits: subject.theoryCredits,
     practicalCredits: subject.practicalCredits,
     batchId: subject.batchId,
+    semester: subject.semester || "",
     parallelWithId: subject.parallelWithId || "",
     assignments: subject.assignments?.length
       ? subject.assignments.map((a) => ({ ...a }))

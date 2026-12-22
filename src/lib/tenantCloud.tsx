@@ -96,6 +96,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
                 data.institutionType === "school" ? "school" : "college",
               academicYear: String(data.academicYear || ""),
               role: "admin",
+              allowFacultyAssignmentRequests:
+                data.allowFacultyAssignmentRequests === true,
             };
           });
           setPlatformTenants(availableTenants);
@@ -126,6 +128,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
               name: selectedTenant.name,
               institutionType: selectedTenant.institutionType,
               academicYear: selectedTenant.academicYear,
+              allowFacultyAssignmentRequests:
+                selectedTenant.allowFacultyAssignmentRequests === true,
             }
           : tenantSnap?.data();
         if (!tenantData || (tenantSnap && !tenantSnap.exists())) {
@@ -152,6 +156,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
           unsubscribeMember = onSnapshot(memberRef, (snapshot) => {
             const memberData = snapshot.data();
             const canManageProxy = memberData?.canManageProxy === true;
+            const canManageTimetable =
+              memberData?.canManageTimetable === true || canManageProxy;
             setTenant((current) =>
               current && current.id === activeTenantId
                 ? {
@@ -162,6 +168,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
                         ? memberData.facultyId
                         : undefined,
                     canManageProxy,
+                    canManageTimetable,
                   }
                 : current,
             );
@@ -182,6 +189,11 @@ export function TenantProvider({ children }: { children: ReactNode }) {
                 ? profile.facultyId
                 : undefined,
           canManageProxy: member?.canManageProxy === true,
+          canManageTimetable:
+            member?.canManageTimetable === true ||
+            member?.canManageProxy === true,
+          allowFacultyAssignmentRequests:
+            tenantData.allowFacultyAssignmentRequests === true,
         });
         setStatus("ready");
       } catch (cause) {
@@ -251,6 +263,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         name: input.name.trim(),
         institutionType: input.institutionType,
         ownerUid: user.uid,
+        allowFacultyAssignmentRequests: false,
         createdAt: new Date().toISOString(),
       });
       batch.set(memberRef, {
@@ -378,22 +391,29 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       name: string;
       institutionType: InstitutionType;
       academicYear?: string;
+      allowFacultyAssignmentRequests?: boolean;
     }) => {
-      if (!tenant || tenant.role !== "admin")
+      if (!tenant || (tenant.role !== "admin" && !tenant.canManageTimetable))
         throw new Error(
-          "Only an institution administrator can edit its profile.",
+          "Only an institution administrator or timetable committee can edit its profile.",
         );
       const updated = {
         ...tenant,
         name: input.name.trim(),
         institutionType: input.institutionType,
         academicYear: input.academicYear || "",
+        allowFacultyAssignmentRequests:
+          input.allowFacultyAssignmentRequests ??
+          tenant.allowFacultyAssignmentRequests ??
+          false,
       };
       if (cloudEnabled)
         await updateDoc(doc(db(), "tenants", tenant.id), {
           name: updated.name,
           institutionType: updated.institutionType,
           academicYear: updated.academicYear,
+          allowFacultyAssignmentRequests:
+            updated.allowFacultyAssignmentRequests,
         });
       setTenant(updated);
     },

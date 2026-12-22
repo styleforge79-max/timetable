@@ -10,6 +10,8 @@ export interface TenantProfile {
   role: "admin" | "faculty";
   facultyId?: string;
   canManageProxy?: boolean;
+  canManageTimetable?: boolean;
+  allowFacultyAssignmentRequests?: boolean;
 }
 
 export interface TenantContextValue {
@@ -40,6 +42,7 @@ export interface TenantContextValue {
     name: string;
     institutionType: InstitutionType;
     academicYear?: string;
+    allowFacultyAssignmentRequests?: boolean;
   }) => Promise<void>;
   signOut: () => Promise<void>;
 }

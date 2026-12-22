@@ -557,7 +557,8 @@ function ManualPage() {
     if (
       wasPublished &&
       workspace.mode === "cloud" &&
-      workspace.tenant?.role === "admin"
+      (workspace.tenant?.role === "admin" ||
+        workspace.tenant?.canManageTimetable)
     ) {
       await publishSavedTimetable({
         tenantId: workspace.tenant.id,
@@ -584,7 +585,11 @@ function ManualPage() {
   };
 
   const publishManualTimetable = async () => {
-    if (workspace.mode !== "cloud" || workspace.tenant?.role !== "admin") {
+    if (
+      workspace.mode !== "cloud" ||
+      (workspace.tenant?.role !== "admin" &&
+        !workspace.tenant?.canManageTimetable)
+    ) {
       setStatus(
         "Sign in as an institution administrator to publish a timetable.",
       );
