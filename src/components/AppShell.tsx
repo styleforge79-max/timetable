@@ -416,8 +416,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     useState<InstitutionType>("college");
   const [platformCreateError, setPlatformCreateError] = useState("");
   const [creatingCollege, setCreatingCollege] = useState(false);
+  const isPlatformDashboard =
+    workspace.isPlatformAdmin && pathname === "/platform";
   const navItems = workspace.isPlatformAdmin
-    ? [{ to: "/platform", label: "Platform dashboard" }, ...NAV]
+    ? isPlatformDashboard
+      ? [{ to: "/platform", label: "Platform dashboard" }]
+      : [{ to: "/platform", label: "Platform dashboard" }, ...NAV]
     : NAV;
   const createCollege = async (event: FormEvent) => {
     event.preventDefault();
@@ -497,7 +501,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <aside className="fixed inset-y-0 left-0 w-60 bg-slate-900 text-slate-100 p-4 flex flex-col gap-1 overflow-y-auto">
         <div className="text-lg font-semibold mb-4">Class Timetable</div>
-        {workspace.isPlatformAdmin && (
+        {workspace.isPlatformAdmin && !isPlatformDashboard && (
           <label className="mb-3 flex flex-col gap-1 text-xs text-slate-300">
             <span>Platform admin · switch college</span>
             <select
@@ -570,15 +574,19 @@ export function AppShell({ children }: { children: ReactNode }) {
         ))}
         <div className="mt-auto text-xs text-slate-400 pt-4">
           <div>
-            {workspace.mode === "local"
-              ? "Local browser storage"
-              : workspace.tenant?.name}
+            {isPlatformDashboard
+              ? "All college workspaces"
+              : workspace.mode === "local"
+                ? "Local browser storage"
+                : workspace.tenant?.name}
           </div>
-          {workspace.mode === "cloud" && workspace.tenant?.role === "admin" && (
-            <div className="mt-1 break-all text-[10px] text-slate-500">
-              Workspace ID: {workspace.tenant.id}
-            </div>
-          )}
+          {!isPlatformDashboard &&
+            workspace.mode === "cloud" &&
+            workspace.tenant?.role === "admin" && (
+              <div className="mt-1 break-all text-[10px] text-slate-500">
+                Workspace ID: {workspace.tenant.id}
+              </div>
+            )}
           {workspace.mode === "cloud" && (
             <>
               <div className="mt-1 truncate">{workspace.user?.email}</div>
