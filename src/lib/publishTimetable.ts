@@ -1,5 +1,6 @@
 import { doc, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
+import { omitUndefined } from "./firestoreData";
 import type {
   Batch,
   Faculty,
@@ -55,41 +56,50 @@ export async function publishTimetable(input: {
   const batch = writeBatch(firestore);
   const updatedAt = new Date().toISOString();
   for (const share of input.existingShares) {
-    batch.set(doc(firestore, "facultySchedules", share.id), {
-      timetableId: share.timetableId,
-      timetableName: share.timetableName,
-      academicYear: share.academicYear || "",
-      facultyId: share.facultyId,
-      lectures: share.lectures,
-      published: false,
-      tenantId: input.tenantId,
-      updatedAt,
-    });
+    batch.set(
+      doc(firestore, "facultySchedules", share.id),
+      omitUndefined({
+        timetableId: share.timetableId,
+        timetableName: share.timetableName,
+        academicYear: share.academicYear || "",
+        facultyId: share.facultyId,
+        lectures: share.lectures,
+        published: false,
+        tenantId: input.tenantId,
+        updatedAt,
+      }),
+    );
   }
   for (const faculty of input.faculties) {
     const facultyId = faculty.id;
     const lectures = facultyLectures.get(facultyId) || [];
     const id = `${input.timetableId}__${facultyId}`;
-    batch.set(doc(firestore, "facultySchedules", id), {
+    batch.set(
+      doc(firestore, "facultySchedules", id),
+      omitUndefined({
+        timetableId: input.timetableId,
+        timetableName: input.timetableName,
+        academicYear: input.academicYear || "",
+        facultyId,
+        lectures,
+        published: true,
+        tenantId: input.tenantId,
+        updatedAt,
+      }),
+    );
+  }
+  batch.set(
+    doc(firestore, "timetablePublications", input.tenantId),
+    omitUndefined({
+      tenantId: input.tenantId,
       timetableId: input.timetableId,
+      sourceType: input.sourceType,
       timetableName: input.timetableName,
       academicYear: input.academicYear || "",
-      facultyId,
-      lectures,
-      published: true,
-      tenantId: input.tenantId,
-      updatedAt,
-    });
-  }
-  batch.set(doc(firestore, "timetablePublications", input.tenantId), {
-    tenantId: input.tenantId,
-    timetableId: input.timetableId,
-    sourceType: input.sourceType,
-    timetableName: input.timetableName,
-    academicYear: input.academicYear || "",
-    entries: input.entries,
-    publishedAt: updatedAt,
-    publishedBy: input.publishedBy,
-  });
+      entries: input.entries,
+      publishedAt: updatedAt,
+      publishedBy: input.publishedBy,
+    }),
+  );
   await batch.commit();
 }
