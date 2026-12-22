@@ -1,11 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "../components/AppShell";
-import { Button, Card, PageHeader } from "../components/ui-kit";
+import { Button, Card, Modal, PageHeader, Select } from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
 import { useSingleDoc } from "../lib/useSingleDoc";
-import { substituteOptions } from "../lib/manualEngine";
+import {
+  dot,
+  eligibleRooms,
+  freeEligibleLabs,
+  isValid,
+  substituteOptions,
+  swapEntries,
+  UNSUPERVISED_FACULTY_ID,
+  validateDraft,
+  type Draft,
+  type SlotRef,
+} from "../lib/manualEngine";
 import { normalizeSettings } from "../lib/scheduler";
+import { toHM, toMin } from "../lib/timeUtils";
 import { useTenant } from "../lib/tenantContext";
 import type {
   Batch,
@@ -39,6 +51,16 @@ function ProxyReviewPage() {
   const [draftPlans, setDraftPlans] = useState<Record<string, ProxyDayPlan>>(
     {},
   );
+  const [editor, setEditor] = useState<{
+    planId: string;
+    entryId: string;
+    slot: SlotRef;
+  } | null>(null);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const [moveId, setMoveId] = useState<{
+    planId: string;
+    entryId: string;
+  } | null>(null);
 
   const engine = {
     subjects: subjects.items,
@@ -49,46 +71,182 @@ function ProxyReviewPage() {
       .labReservationRules,
   };
 
-  const editSubstitute = (
-    plan: ProxyDayPlan,
-    change: ProxyDayPlan["changes"][number],
-    substituteFacultyId: string,
-  ) => {
-    const activePlan = draftPlans[plan.id] || plan;
-    const updatedPlan: ProxyDayPlan = {
-      ...activePlan,
-      entries: activePlan.entries.map((entry) =>
-        entry.id === change.entryId
-          ? {
-              ...entry,
-              facultyId: substituteFacultyId || change.originalFacultyId,
-            }
-          : entry,
-      ),
-      changes: activePlan.changes.map((item) => {
-        if (item.entryId !== change.entryId) return item;
-        if (!substituteFacultyId) {
-          const { substituteFacultyId: _substitute, ...rest } = item;
-          return {
-            ...rest,
-            status: "Unresolved" as const,
-            note: "No substitute selected during committee review",
-            reasons: ["No substitute selected"],
-          };
-        }
-        const { reasons: _reasons, suggestions: _suggestions, ...rest } = item;
-        return {
-          ...rest,
-          status: "Substituted" as const,
-          substituteFacultyId,
-          note: "Substitute updated during committee review",
-        };
-      }),
-      updatedAt: new Date().toISOString(),
-    };
+  const storePlanEdits = (plan: ProxyDayPlan, updatedPlan: ProxyDayPlan) => {
     setDraftPlans((current) => ({ ...current, [plan.id]: updatedPlan }));
     setMessage("");
   };
+
+  const swapPlanEntries = (
+    plan: ProxyDayPlan,
+    sourceEntryId: string,
+    targetEntryId: string,
+  ) => {
+    const activePlan = draftPlans[plan.id] || plan;
+    const result = swapEntries(
+      engine,
+      activePlan.entries,
+      sourceEntryId,
+      targetEntryId,
+      toHM,
+    );
+    if (!result.ok) {
+      setMessage(result.reason || "Could not safely swap these lectures.");
+      return;
+    }
+    storePlanEdits(plan, {
+      ...activePlan,
+      entries: result.entries,
+      updatedAt: new Date().toISOString(),
+    });
+    setMoveId(null);
+    setMessage(
+      "Proxy lectures swapped. Save edits or publish to keep the change.",
+    );
+  };
+
+  const openEditor = (
+    plan: ProxyDayPlan,
+    change: ProxyDayPlan["changes"][number],
+  ) => {
+    if (moveId) {
+      if (moveId.planId !== plan.id) {
+        setMessage("Choose a target lecture from the same proxy plan.");
+        return;
+      }
+      if (moveId.entryId !== change.entryId)
+        return swapPlanEntries(plan, moveId.entryId, change.entryId);
+      setMoveId(null);
+    }
+    const activePlan = draftPlans[plan.id] || plan;
+    const entry = activePlan.entries.find((item) => item.id === change.entryId);
+    if (!entry) return;
+    setEditor({
+      planId: plan.id,
+      entryId: entry.id,
+      slot: {
+        day: entry.day,
+        start: toMin(entry.start),
+        end: toMin(entry.end),
+      },
+    });
+    setDraft({
+      subjectId: entry.subjectId,
+      facultyId: entry.facultyId,
+      batchId: entry.batchId,
+      divisionName: entry.divisionName || "",
+      subGroup: entry.subGroup || "",
+      roomId: entry.roomId,
+      isLab: entry.isLab,
+    });
+    setMessage("");
+  };
+
+  const applyEdit = () => {
+    if (!editor || !draft) return;
+    const activePlan =
+      draftPlans[editor.planId] ||
+      plans.items.find((item) => item.id === editor.planId);
+    if (!activePlan) return;
+    const change = activePlan.changes.find(
+      (item) => item.entryId === editor.entryId,
+    );
+    if (!change) return;
+    const substituteChosen = draft.facultyId !== change.originalFacultyId;
+    const updatedPlan: ProxyDayPlan = {
+      ...activePlan,
+      entries: activePlan.entries.map((entry) =>
+        entry.id === editor.entryId ? { ...entry, ...draft } : entry,
+      ),
+      changes: activePlan.changes.map((item) => {
+        if (item.entryId !== editor.entryId) return item;
+        if (substituteChosen) {
+          const {
+            reasons: _reasons,
+            suggestions: _suggestions,
+            ...rest
+          } = item;
+          return {
+            ...rest,
+            status: "Substituted" as const,
+            substituteFacultyId: draft.facultyId,
+            note: "Updated during committee review",
+          };
+        }
+        const { substituteFacultyId: _substitute, ...rest } = item;
+        return activePlan.absentFacultyIds.includes(change.originalFacultyId)
+          ? {
+              ...rest,
+              status: "Unresolved" as const,
+              note: "No substitute selected during committee review",
+              reasons: ["No substitute selected"],
+            }
+          : { ...rest, status: "Unchanged" as const };
+      }),
+      updatedAt: new Date().toISOString(),
+    };
+    storePlanEdits(activePlan, updatedPlan);
+    setEditor(null);
+    setDraft(null);
+    setMessage(
+      "Proxy lecture updated. Save edits or publish to keep the change.",
+    );
+  };
+
+  const removeLecture = () => {
+    if (!editor) return;
+    const activePlan =
+      draftPlans[editor.planId] ||
+      plans.items.find((item) => item.id === editor.planId);
+    if (!activePlan) return;
+    storePlanEdits(activePlan, {
+      ...activePlan,
+      entries: activePlan.entries.filter(
+        (entry) => entry.id !== editor.entryId,
+      ),
+      changes: activePlan.changes.filter(
+        (item) => item.entryId !== editor.entryId,
+      ),
+      updatedAt: new Date().toISOString(),
+    });
+    setEditor(null);
+    setDraft(null);
+    setMessage("Lecture removed from this dated proxy plan only.");
+  };
+
+  const modalPlan = editor
+    ? draftPlans[editor.planId] ||
+      plans.items.find((item) => item.id === editor.planId)
+    : undefined;
+  const modalEntry = modalPlan?.entries.find(
+    (item) => item.id === editor?.entryId,
+  );
+  const modalChecks =
+    editor && modalPlan && modalEntry && draft
+      ? validateDraft(
+          engine,
+          modalPlan.entries,
+          draft,
+          editor.slot,
+          modalEntry.id,
+        )
+      : [];
+  const modalRooms =
+    editor && draft ? eligibleRooms(engine, draft, editor.slot) : [];
+  const modalFreeLabs =
+    modalPlan && modalEntry
+      ? freeEligibleLabs(engine, modalPlan.entries, modalEntry)
+      : [];
+  const options =
+    modalPlan && modalEntry
+      ? substituteOptions(
+          engine,
+          modalPlan.entries,
+          modalEntry,
+          modalPlan.absentFacultyIds,
+          modalPlan.entries,
+          { strategy: "least-load", excludeVisiting: true },
+        )
+      : [];
 
   const savePlanEdits = async (plan: ProxyDayPlan) => {
     const edited = draftPlans[plan.id];
@@ -327,10 +485,23 @@ function ProxyReviewPage() {
                   {changed.length > 0 ? (
                     <div className="mt-3 space-y-2">
                       <p className="text-xs text-slate-500">
-                        Change a cover faculty below, then save edits or
-                        publish. Busy or unavailable choices are disabled; the
-                        main timetable stays unchanged.
+                        Edit the cover faculty or room, remove the proxy
+                        lecture, or move/swap it before saving or publishing.
+                        The main timetable stays unchanged.
                       </p>
+                      {moveId?.planId === plan.id && (
+                        <p className="rounded bg-indigo-50 p-2 text-xs text-indigo-800">
+                          Select another affected lecture below to swap its time
+                          slot with the selected lecture.
+                          <button
+                            type="button"
+                            className="ml-2 font-semibold underline"
+                            onClick={() => setMoveId(null)}
+                          >
+                            Cancel move
+                          </button>
+                        </p>
+                      )}
                       {changed.map((change) => {
                         const entry = plan.entries.find(
                           (item) => item.id === change.entryId,
@@ -350,16 +521,6 @@ function ProxyReviewPage() {
                         const room =
                           rooms.items.find((item) => item.id === entry?.roomId)
                             ?.name || "";
-                        const options = entry
-                          ? substituteOptions(
-                              engine,
-                              plan.entries,
-                              entry,
-                              plan.absentFacultyIds,
-                              plan.entries,
-                              { strategy: "least-load", excludeVisiting: true },
-                            )
-                          : [];
                         return (
                           <div
                             key={change.entryId}
@@ -384,59 +545,6 @@ function ProxyReviewPage() {
                                     ? "Merged with another group"
                                     : substitute}
                               </p>
-                              {entry && change.status !== "Merged" && (
-                                <label className="block text-xs">
-                                  <span className="mb-1 block font-medium text-slate-600">
-                                    Edit substitute
-                                  </span>
-                                  <select
-                                    value={
-                                      change.status === "Unresolved"
-                                        ? ""
-                                        : change.substituteFacultyId || ""
-                                    }
-                                    disabled={
-                                      !!busy || workspace.mode !== "cloud"
-                                    }
-                                    onChange={(event) =>
-                                      editSubstitute(
-                                        plan,
-                                        change,
-                                        event.target.value,
-                                      )
-                                    }
-                                    className="w-full rounded border bg-white px-2 py-1.5 text-sm"
-                                  >
-                                    <option value="">
-                                      Leave unresolved / no cover
-                                    </option>
-                                    {change.substituteFacultyId && (
-                                      <option
-                                        value={change.substituteFacultyId}
-                                      >
-                                        Current: {substitute}
-                                      </option>
-                                    )}
-                                    {options.map((option) => (
-                                      <option
-                                        key={option.facultyId}
-                                        value={option.facultyId}
-                                        disabled={
-                                          option.state !== "ok" &&
-                                          option.state !== "warn"
-                                        }
-                                      >
-                                        {option.isUnsupervised
-                                          ? "Unsupervised lab cover"
-                                          : option.name}
-                                        {option.state !== "ok"
-                                          ? ` — ${option.message}`
-                                          : ""}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </label>
-                              )}
                               <p
                                 className={
                                   change.status === "Unresolved"
@@ -448,6 +556,20 @@ function ProxyReviewPage() {
                                   ? (change.reasons || []).join("; ")
                                   : change.note || "Ready for review"}
                               </p>
+                            </div>
+                            <div className="flex items-start justify-end gap-2">
+                              <Button
+                                variant="secondary"
+                                disabled={
+                                  !!busy || !entry || workspace.mode !== "cloud"
+                                }
+                                onClick={() => openEditor(plan, change)}
+                              >
+                                {moveId?.planId === plan.id &&
+                                moveId.entryId !== change.entryId
+                                  ? "Swap here"
+                                  : "Edit"}
+                              </Button>
                             </div>
                           </div>
                         );
@@ -498,6 +620,214 @@ function ProxyReviewPage() {
           </div>
         </Card>
       </div>
+      <Modal
+        open={!!editor}
+        onClose={() => {
+          setEditor(null);
+          setDraft(null);
+        }}
+        title="Edit proxy lecture"
+        footer={
+          <div className="flex w-full justify-between gap-2">
+            <div className="flex gap-2">
+              <Button variant="danger" onClick={removeLecture}>
+                Remove
+              </Button>
+              <Button
+                variant="secondary"
+                disabled={!editor}
+                onClick={() => {
+                  if (!editor) return;
+                  setMoveId({ planId: editor.planId, entryId: editor.entryId });
+                  setEditor(null);
+                  setDraft(null);
+                  setMessage(
+                    "Select another affected lecture in this plan to swap time slots.",
+                  );
+                }}
+              >
+                Move / Swap
+              </Button>
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  setEditor(null);
+                  setDraft(null);
+                }}
+              >
+                Cancel
+              </Button>
+              <Button
+                onClick={applyEdit}
+                disabled={!draft || !isValid(modalChecks)}
+              >
+                Apply
+              </Button>
+            </div>
+          </div>
+        }
+      >
+        {editor && modalPlan && modalEntry && draft && (
+          <div className="space-y-3">
+            <div className="text-sm text-slate-600">
+              {subjects.items.find((item) => item.id === modalEntry.subjectId)
+                ?.name || "Class"}
+              {draft.isLab ? " (Lab)" : ""} ·{" "}
+              {batches.items.find((item) => item.id === modalEntry.batchId)
+                ?.name || "Class"}{" "}
+              {modalEntry.divisionName} · {editor.slot.day}{" "}
+              {toHM(editor.slot.start)}–{toHM(editor.slot.end)}
+            </div>
+
+            {!!modalFreeLabs.length && (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-indigo-200 bg-indigo-50 p-2.5 text-xs">
+                <span className="font-medium text-indigo-900">
+                  Free eligible lab available:{" "}
+                  {modalFreeLabs.map((room) => room.name).join(", ")}
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {modalFreeLabs.map((room) => (
+                    <Button
+                      key={room.id}
+                      variant="secondary"
+                      onClick={() =>
+                        setDraft({ ...draft, isLab: true, roomId: room.id })
+                      }
+                    >
+                      Use {room.name}
+                    </Button>
+                  ))}
+                  {draft.isLab && !modalEntry.isLab && (
+                    <Button
+                      variant="secondary"
+                      onClick={() =>
+                        setDraft({
+                          ...draft,
+                          isLab: false,
+                          roomId: modalEntry.roomId,
+                          facultyId:
+                            draft.facultyId === UNSUPERVISED_FACULTY_ID
+                              ? modalEntry.facultyId
+                              : draft.facultyId,
+                        })
+                      }
+                    >
+                      Back to theory room
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            <div className="rounded-lg border bg-slate-50 p-3">
+              <div className="mb-2 text-xs font-semibold text-slate-600">
+                Possible substitutes (fewest lectures today, availability, and
+                class fit)
+              </div>
+              <ul className="max-h-48 space-y-1 overflow-auto text-sm">
+                {options.map((option) => (
+                  <li key={option.facultyId}>
+                    <button
+                      type="button"
+                      disabled={option.state !== "ok"}
+                      onClick={() => {
+                        if (option.isUnsupervised && option.labRoomId) {
+                          setDraft({
+                            ...draft,
+                            facultyId: UNSUPERVISED_FACULTY_ID,
+                            roomId: option.labRoomId,
+                            isLab: true,
+                          });
+                        } else
+                          setDraft({ ...draft, facultyId: option.facultyId });
+                      }}
+                      className={`w-full rounded px-1 text-left ${option.state === "ok" ? "hover:bg-emerald-50" : "cursor-not-allowed opacity-70"} ${draft.facultyId === option.facultyId ? "bg-emerald-100" : ""}`}
+                    >
+                      {dot(option.state)} {option.name} — {option.message}
+                    </button>
+                  </li>
+                ))}
+                {!options.length && (
+                  <li className="text-slate-500">
+                    No other faculty configured.
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Select
+                label="Faculty"
+                value={draft.facultyId}
+                onChange={(event) => {
+                  const facultyId = event.target.value;
+                  if (
+                    facultyId === UNSUPERVISED_FACULTY_ID &&
+                    modalFreeLabs.length
+                  )
+                    setDraft({
+                      ...draft,
+                      facultyId,
+                      isLab: true,
+                      roomId: modalFreeLabs[0].id,
+                    });
+                  else setDraft({ ...draft, facultyId });
+                }}
+              >
+                {faculties.items.map((faculty) => {
+                  const count = modalPlan.entries.filter(
+                    (entry) =>
+                      entry.id !== modalEntry.id &&
+                      entry.facultyId === faculty.id &&
+                      entry.day === editor.slot.day,
+                  ).length;
+                  const absent = modalPlan.absentFacultyIds.includes(
+                    faculty.id,
+                  );
+                  return (
+                    <option key={faculty.id} value={faculty.id}>
+                      {faculty.name} ({count} lec today
+                      {absent ? " · Absent" : ""})
+                    </option>
+                  );
+                })}
+                <option value={UNSUPERVISED_FACULTY_ID}>
+                  Unsupervised Lab (No Faculty)
+                </option>
+              </Select>
+              <Select
+                label="Room"
+                value={draft.roomId}
+                onChange={(event) =>
+                  setDraft({ ...draft, roomId: event.target.value })
+                }
+              >
+                <option value="">Select room…</option>
+                {modalRooms.map((room) => (
+                  <option key={room.id} value={room.id}>
+                    {room.name}
+                  </option>
+                ))}
+              </Select>
+            </div>
+
+            <div className="rounded-lg border bg-slate-50 p-3">
+              <div className="mb-2 text-xs font-semibold text-slate-600">
+                Live availability
+              </div>
+              <ul className="space-y-1 text-sm">
+                {modalChecks.map((check) => (
+                  <li key={check.label}>
+                    {dot(check.state)} <b>{check.label}:</b> {check.message}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+      </Modal>
     </AppShell>
   );
 }
