@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { collection, doc, onSnapshot, updateDoc } from "firebase/firestore";
+import {
+  collection,
+  deleteField,
+  doc,
+  onSnapshot,
+  updateDoc,
+} from "firebase/firestore";
 import { db } from "./firebase";
 import { useTenant } from "./tenantContext";
 
@@ -12,7 +18,7 @@ export interface TenantMember {
 }
 
 export function useTenantMembers() {
-  const { mode, status, tenant } = useTenant();
+  const { mode, status, tenant, user } = useTenant();
   const [members, setMembers] = useState<TenantMember[]>([]);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
@@ -44,6 +50,51 @@ export function useTenantMembers() {
     return unsubscribe;
   }, [mode, status, tenant?.id, tenant?.role]);
 
+  const setMemberRole = useCallback(
+    async (uid: string, role: TenantMember["role"]) => {
+      if (mode !== "cloud" || tenant?.role !== "admin")
+        throw new Error(
+          "Only a college administrator can assign account roles.",
+        );
+      if (uid === user?.uid && role !== "admin")
+        throw new Error(
+          "You cannot remove your own college administrator role.",
+        );
+      const current = members.find((member) => member.uid === uid);
+      if (!current) throw new Error("Faculty account was not found.");
+      if (current.role === role) return;
+      await updateDoc(doc(db(), "tenants", tenant.id, "members", uid), {
+        role,
+        ...(role === "admin" ? { canManageProxy: false } : {}),
+      });
+    },
+    [mode, tenant?.id, tenant?.role, members, user?.uid],
+  );
+
+  const setFacultyProfile = useCallback(
+    async (uid: string, facultyId: string) => {
+      if (mode !== "cloud" || tenant?.role !== "admin")
+        throw new Error(
+          "Only a college administrator can link faculty profiles.",
+        );
+      const current = members.find((member) => member.uid === uid);
+      if (!current) throw new Error("Workspace member was not found.");
+      if (
+        facultyId &&
+        members.some(
+          (member) => member.uid !== uid && member.facultyId === facultyId,
+        )
+      )
+        throw new Error(
+          "That faculty profile is already linked to another account.",
+        );
+      await updateDoc(doc(db(), "tenants", tenant.id, "members", uid), {
+        facultyId: facultyId || deleteField(),
+      });
+    },
+    [mode, tenant?.id, tenant?.role, members],
+  );
+
   const setProxyCommittee = useCallback(
     async (uid: string, enabled: boolean) => {
       if (mode !== "cloud" || tenant?.role !== "admin")
@@ -63,5 +114,12 @@ export function useTenantMembers() {
     [mode, tenant?.id, tenant?.role, members],
   );
 
-  return { members, ready, error, setProxyCommittee };
+  return {
+    members,
+    ready,
+    error,
+    setMemberRole,
+    setFacultyProfile,
+    setProxyCommittee,
+  };
 }

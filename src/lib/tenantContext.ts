@@ -14,9 +14,17 @@ export interface TenantProfile {
 
 export interface TenantContextValue {
   mode: "local" | "cloud";
-  status: "ready" | "loading" | "signed-out" | "needs-workspace" | "error";
+  status:
+    | "ready"
+    | "loading"
+    | "signed-out"
+    | "needs-workspace"
+    | "select-workspace"
+    | "error";
   user: User | null;
   tenant: TenantProfile | null;
+  isPlatformAdmin: boolean;
+  platformTenants: TenantProfile[];
   error: string;
   signIn: (email: string, password: string) => Promise<void>;
   register: (email: string, password: string) => Promise<void>;
@@ -27,6 +35,7 @@ export interface TenantContextValue {
     institutionType: InstitutionType;
   }) => Promise<void>;
   claimFacultyInvite: (code: string) => Promise<void>;
+  selectTenant: (tenantId: string) => Promise<void>;
   updateWorkspace: (input: {
     name: string;
     institutionType: InstitutionType;

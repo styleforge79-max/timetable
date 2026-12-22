@@ -14,6 +14,7 @@ const NAV = [
   { to: "/batches", label: "Classes / Batches" },
   { to: "/subjects", label: "Subjects" },
   { to: "/faculties", label: "Teachers / Faculty" },
+  { to: "/faculty", label: "My faculty workspace" },
   { to: "/proxy-review", label: "Proxy review" },
   { to: "/timetable", label: "Timetable" },
   { to: "/manual", label: "Manual Timetable" },
@@ -125,13 +126,15 @@ function WorkspaceAccess() {
               ? "Connecting securely…"
               : workspace.status === "needs-workspace"
                 ? "Set up your institution"
-                : workspace.status === "error"
-                  ? "Workspace unavailable"
-                  : isRegistering
-                    ? inviteCode
-                      ? "Create your faculty account"
-                      : "Create your admin account"
-                    : "Sign in to continue"}
+                : workspace.status === "select-workspace"
+                  ? "Choose a college"
+                  : workspace.status === "error"
+                    ? "Workspace unavailable"
+                    : isRegistering
+                      ? inviteCode
+                        ? "Create your faculty account"
+                        : "Create your admin account"
+                      : "Sign in to continue"}
           </h1>
           <p className="mt-2 text-sm text-slate-500">
             {inviteCode
@@ -144,6 +147,79 @@ function WorkspaceAccess() {
           <div className="rounded-lg bg-slate-50 p-4 text-sm text-slate-600">
             Checking your sign-in and workspace access…
           </div>
+        ) : workspace.status === "select-workspace" ? (
+          <>
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const tenantId = new FormData(event.currentTarget).get(
+                  "tenantId",
+                );
+                if (typeof tenantId !== "string" || !tenantId) return;
+                void workspace
+                  .selectTenant(tenantId)
+                  .catch((cause) =>
+                    setFormError(
+                      cause instanceof Error ? cause.message : String(cause),
+                    ),
+                  );
+              }}
+            >
+              <p className="text-sm text-slate-600">
+                Platform administrator access is active. Choose a college
+                workspace to manage.
+              </p>
+              <select
+                name="tenantId"
+                required
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                defaultValue=""
+              >
+                <option value="" disabled>
+                  Choose a college
+                </option>
+                {workspace.platformTenants.map((item) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+              <button className="w-full rounded-md bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">
+                Open college workspace
+              </button>
+            </form>
+            <div className="my-5 flex items-center gap-3 text-xs text-slate-400">
+              <span className="h-px flex-1 bg-slate-200" />
+              create a new college
+              <span className="h-px flex-1 bg-slate-200" />
+            </div>
+            <form onSubmit={submitWorkspace} className="space-y-3">
+              <input
+                required
+                value={workspaceName}
+                onChange={(event) => setWorkspaceName(event.target.value)}
+                className="w-full rounded-md border border-slate-300 px-3 py-2"
+                placeholder="College name"
+              />
+              <select
+                value={institutionType}
+                onChange={(event) =>
+                  setInstitutionType(event.target.value as InstitutionType)
+                }
+                className="w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+              >
+                <option value="college">College</option>
+                <option value="school">School</option>
+              </select>
+              <button
+                disabled={busy}
+                className="w-full rounded-md border border-indigo-200 px-4 py-2 text-sm font-semibold text-indigo-700 disabled:opacity-50"
+              >
+                {busy ? "Creating college…" : "Create college workspace"}
+              </button>
+            </form>
+          </>
         ) : workspace.status === "needs-workspace" ? (
           <div>
             {!workspace.user?.emailVerified && (
@@ -335,6 +411,30 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = useRouterState({
     select: (state) => state.location.pathname,
   });
+  const [newCollegeName, setNewCollegeName] = useState("");
+  const [newCollegeType, setNewCollegeType] =
+    useState<InstitutionType>("college");
+  const [platformCreateError, setPlatformCreateError] = useState("");
+  const [creatingCollege, setCreatingCollege] = useState(false);
+  const createCollege = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!newCollegeName.trim()) return;
+    setCreatingCollege(true);
+    setPlatformCreateError("");
+    try {
+      await workspace.createWorkspace({
+        name: newCollegeName.trim(),
+        institutionType: newCollegeType,
+      });
+      setNewCollegeName("");
+    } catch (cause) {
+      setPlatformCreateError(
+        cause instanceof Error ? cause.message : String(cause),
+      );
+    } finally {
+      setCreatingCollege(false);
+    }
+  };
   if (workspace.mode === "cloud" && workspace.status !== "ready")
     return <WorkspaceAccess />;
   if (
@@ -342,6 +442,12 @@ export function AppShell({ children }: { children: ReactNode }) {
     workspace.tenant?.role !== "admin" &&
     workspace.tenant?.canManageProxy &&
     pathname === "/proxy-review"
+  )
+    return <div className="min-h-screen bg-slate-50">{children}</div>;
+  if (
+    workspace.mode === "cloud" &&
+    workspace.tenant?.role !== "admin" &&
+    pathname === "/faculty"
   )
     return <div className="min-h-screen bg-slate-50">{children}</div>;
   if (workspace.mode === "cloud" && workspace.tenant?.role !== "admin")
@@ -388,6 +494,63 @@ export function AppShell({ children }: { children: ReactNode }) {
     <div className="min-h-screen bg-slate-50 text-slate-900">
       <aside className="fixed inset-y-0 left-0 w-60 bg-slate-900 text-slate-100 p-4 flex flex-col gap-1 overflow-y-auto">
         <div className="text-lg font-semibold mb-4">Class Timetable</div>
+        {workspace.isPlatformAdmin && (
+          <label className="mb-3 flex flex-col gap-1 text-xs text-slate-300">
+            <span>Platform admin · switch college</span>
+            <select
+              value={workspace.tenant?.id || ""}
+              onChange={(event) =>
+                void workspace
+                  .selectTenant(event.target.value)
+                  .catch((cause) =>
+                    console.error("Could not switch college workspace", cause),
+                  )
+              }
+              className="rounded border border-slate-700 bg-slate-800 px-2 py-2 text-white"
+            >
+              {workspace.platformTenants.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {workspace.isPlatformAdmin && (
+          <details className="mb-3 rounded border border-slate-700 p-2 text-xs">
+            <summary className="cursor-pointer text-slate-200">
+              Create college workspace
+            </summary>
+            <form onSubmit={createCollege} className="mt-2 space-y-2">
+              <input
+                required
+                value={newCollegeName}
+                onChange={(event) => setNewCollegeName(event.target.value)}
+                placeholder="College name"
+                className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-white"
+              />
+              <select
+                value={newCollegeType}
+                onChange={(event) =>
+                  setNewCollegeType(event.target.value as InstitutionType)
+                }
+                className="w-full rounded border border-slate-700 bg-slate-800 px-2 py-1 text-white"
+              >
+                <option value="college">College</option>
+                <option value="school">School</option>
+              </select>
+              <button
+                disabled={creatingCollege}
+                className="w-full rounded bg-indigo-600 px-2 py-1 font-medium text-white disabled:opacity-50"
+              >
+                {creatingCollege ? "Creating…" : "Create"}
+              </button>
+              {platformCreateError && (
+                <p className="text-rose-300">{platformCreateError}</p>
+              )}
+            </form>
+          </details>
+        )}
         {NAV.map((item) => (
           <Link
             key={item.to}

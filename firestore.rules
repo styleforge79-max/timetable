@@ -5,6 +5,15 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    // Platform administrators are provisioned directly in Firestore by the project owner.
+    // Client writes to this collection are intentionally never allowed.
+    function platformAdmin() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/platformAdmins/$(request.auth.uid))
+        && get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.role == 'superadmin'
+        && get(/databases/$(database)/documents/platformAdmins/$(request.auth.uid)).data.enabled == true;
+    }
+
     function memberPath(tenantId, userId) {
       return /databases/$(database)/documents/tenants/$(tenantId)/members/$(userId);
     }
@@ -14,8 +23,9 @@ service cloud.firestore {
     }
 
     function tenantAdmin(tenantId) {
-      return tenantMember(tenantId)
-        && get(memberPath(tenantId, request.auth.uid)).data.role == 'admin';
+      return platformAdmin()
+        || (tenantMember(tenantId)
+          && get(memberPath(tenantId, request.auth.uid)).data.role == 'admin');
     }
 
     function tenantProxyManager(tenantId) {
@@ -26,13 +36,18 @@ service cloud.firestore {
 
     function ownFacultyRecord(tenantId, facultyId) {
       return tenantMember(tenantId)
-        && get(memberPath(tenantId, request.auth.uid)).data.role == 'faculty'
+        && get(memberPath(tenantId, request.auth.uid)).data.role in ['faculty', 'admin']
         && get(memberPath(tenantId, request.auth.uid)).data.facultyId == facultyId;
     }
 
+    match /platformAdmins/{userId} {
+      allow get: if signedIn() && userId == request.auth.uid;
+      allow list, create, update, delete: if false;
+    }
+
     match /tenants/{tenantId} {
-      allow get: if tenantMember(tenantId);
-      allow list: if false;
+      allow get: if tenantMember(tenantId) || platformAdmin();
+      allow list: if platformAdmin();
       allow create: if signedIn()
         && request.auth.token.email_verified == true
         && request.resource.data.ownerUid == request.auth.uid
@@ -208,6 +223,7 @@ service cloud.firestore {
       function isTenantData() {
         return collectionName != 'tenants'
           && collectionName != 'userProfiles'
+          && collectionName != 'platformAdmins'
           && collectionName != 'facultyInvites'
           && collectionName != 'faculties'
           && collectionName != 'facultySchedules'

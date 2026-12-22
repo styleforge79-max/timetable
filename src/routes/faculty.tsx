@@ -52,7 +52,14 @@ function FacultyWorkspacePage() {
   const isFacultyAccount = workspace.tenant?.role === "faculty";
   const activeFacultyId = isFacultyAccount
     ? workspace.tenant?.facultyId || ""
-    : previewFacultyId || facultyCollection.items[0]?.id || "";
+    : previewFacultyId ||
+      workspace.tenant?.facultyId ||
+      facultyCollection.items[0]?.id ||
+      "";
+  const canRequestLeave =
+    isFacultyAccount ||
+    (!!workspace.tenant?.facultyId &&
+      activeFacultyId === workspace.tenant.facultyId);
   const faculty = facultyCollection.items.find(
     (item) => item.id === activeFacultyId,
   );
@@ -408,9 +415,15 @@ function FacultyWorkspacePage() {
                     onChange={(event) => setReason(event.target.value)}
                   />
                 </div>
+                {!canRequestLeave && (
+                  <p className="mt-3 text-xs text-slate-500">
+                    Link your account to a faculty profile to request leave as
+                    faculty.
+                  </p>
+                )}
                 <Button
                   className="mt-3"
-                  disabled={busy}
+                  disabled={busy || !canRequestLeave}
                   onClick={() => void submitLeave()}
                 >
                   Submit request

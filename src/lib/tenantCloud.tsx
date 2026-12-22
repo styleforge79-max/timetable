@@ -16,9 +16,13 @@ import {
   type User,
 } from "firebase/auth";
 import {
+  collection,
   doc,
   getDoc,
+  getDocs,
   onSnapshot,
+  orderBy,
+  query,
   updateDoc,
   writeBatch,
 } from "firebase/firestore";
@@ -47,11 +51,14 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         },
   );
   const [error, setError] = useState("");
+  const [isPlatformAdmin, setIsPlatformAdmin] = useState(false);
+  const [platformTenants, setPlatformTenants] = useState<TenantProfile[]>([]);
 
   useEffect(() => {
     if (!cloudEnabled) return;
     let active = true;
     let unsubscribeMember = () => {};
+    const firestore = db();
     const auth = getAuth(getFirebaseApp());
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
       unsubscribeMember();
@@ -59,59 +66,121 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       if (!active) return;
       setUser(nextUser);
       setError("");
+      setTenant(null);
+      setIsPlatformAdmin(false);
+      setPlatformTenants([]);
       if (!nextUser) {
-        setTenant(null);
         setStatus("signed-out");
         return;
       }
       try {
-        const profileSnap = await getDoc(
-          doc(db(), "userProfiles", nextUser.uid),
-        );
+        const [profileSnap, platformAdminSnap] = await Promise.all([
+          getDoc(doc(firestore, "userProfiles", nextUser.uid)),
+          getDoc(doc(firestore, "platformAdmins", nextUser.uid)),
+        ]);
         if (!active) return;
+        const isSuperAdmin = platformAdminSnap.exists();
+        setIsPlatformAdmin(isSuperAdmin);
+        let availableTenants: TenantProfile[] = [];
+        if (isSuperAdmin) {
+          const tenantSnap = await getDocs(
+            query(collection(firestore, "tenants"), orderBy("name")),
+          );
+          if (!active) return;
+          availableTenants = tenantSnap.docs.map((item) => {
+            const data = item.data();
+            return {
+              id: item.id,
+              name: String(data.name || "Institution"),
+              institutionType:
+                data.institutionType === "school" ? "school" : "college",
+              academicYear: String(data.academicYear || ""),
+              role: "admin",
+            };
+          });
+          setPlatformTenants(availableTenants);
+        }
         const profile = profileSnap.data();
-        if (!profile?.tenantId) {
+        const rememberedTenantId = isSuperAdmin
+          ? window.localStorage.getItem(`platformWorkspace:${nextUser.uid}`)
+          : null;
+        const activeTenantId =
+          rememberedTenantId &&
+          availableTenants.some((item) => item.id === rememberedTenantId)
+            ? rememberedTenantId
+            : profile?.tenantId;
+        if (!activeTenantId) {
           setTenant(null);
-          setStatus("needs-workspace");
+          setStatus(isSuperAdmin ? "select-workspace" : "needs-workspace");
           return;
         }
-        const tenantSnap = await getDoc(doc(db(), "tenants", profile.tenantId));
+        const selectedTenant = availableTenants.find(
+          (item) => item.id === activeTenantId,
+        );
+        const tenantSnap = selectedTenant
+          ? null
+          : await getDoc(doc(firestore, "tenants", activeTenantId));
         if (!active) return;
-        if (!tenantSnap.exists()) {
+        const tenantData = selectedTenant
+          ? {
+              name: selectedTenant.name,
+              institutionType: selectedTenant.institutionType,
+              academicYear: selectedTenant.academicYear,
+            }
+          : tenantSnap?.data();
+        if (!tenantData || (tenantSnap && !tenantSnap.exists())) {
           setTenant(null);
-          setStatus("needs-workspace");
+          setStatus(isSuperAdmin ? "select-workspace" : "needs-workspace");
           return;
         }
-        const tenantData = tenantSnap.data();
         const memberRef = doc(
-          db(),
+          firestore,
           "tenants",
-          profile.tenantId,
+          activeTenantId,
           "members",
           nextUser.uid,
         );
-        const memberSnap = await getDoc(memberRef);
+        const memberSnap = isSuperAdmin ? null : await getDoc(memberRef);
         if (!active) return;
-        const member = memberSnap.data();
-        unsubscribeMember = onSnapshot(memberRef, (snapshot) => {
-          const canManageProxy = snapshot.data()?.canManageProxy === true;
-          setTenant((current) =>
-            current && current.id === profile.tenantId
-              ? { ...current, canManageProxy }
-              : current,
-          );
-        });
+        const member = memberSnap?.data();
+        if (!isSuperAdmin && !memberSnap?.exists()) {
+          setTenant(null);
+          setStatus("needs-workspace");
+          return;
+        }
+        if (!isSuperAdmin) {
+          unsubscribeMember = onSnapshot(memberRef, (snapshot) => {
+            const memberData = snapshot.data();
+            const canManageProxy = memberData?.canManageProxy === true;
+            setTenant((current) =>
+              current && current.id === activeTenantId
+                ? {
+                    ...current,
+                    role: memberData?.role === "admin" ? "admin" : "faculty",
+                    facultyId:
+                      typeof memberData?.facultyId === "string"
+                        ? memberData.facultyId
+                        : undefined,
+                    canManageProxy,
+                  }
+                : current,
+            );
+          });
+        }
         setTenant({
-          id: tenantSnap.id,
+          id: activeTenantId,
           name: String(tenantData.name || "Institution"),
           institutionType:
             tenantData.institutionType === "school" ? "school" : "college",
           academicYear: String(tenantData.academicYear || ""),
-          role: profile.role === "faculty" ? "faculty" : "admin",
-          facultyId:
-            typeof profile.facultyId === "string"
-              ? profile.facultyId
-              : undefined,
+          role: isSuperAdmin || member?.role === "admin" ? "admin" : "faculty",
+          facultyId: isSuperAdmin
+            ? undefined
+            : typeof member?.facultyId === "string"
+              ? member.facultyId
+              : typeof profile?.facultyId === "string"
+                ? profile.facultyId
+                : undefined,
           canManageProxy: member?.canManageProxy === true,
         });
         setStatus("ready");
@@ -190,22 +259,31 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         role: "admin",
         createdAt: new Date().toISOString(),
       });
-      batch.set(profileRef, {
-        tenantId: workspaceRef.id,
-        role: "admin",
-        email: user.email || "",
-      });
+      if (!isPlatformAdmin)
+        batch.set(profileRef, {
+          tenantId: workspaceRef.id,
+          role: "admin",
+          email: user.email || "",
+        });
       await batch.commit();
-      setTenant({
+      const createdTenant: TenantProfile = {
         id: workspaceRef.id,
         name: input.name.trim(),
         institutionType: input.institutionType,
         role: "admin",
-      });
+      };
+      if (isPlatformAdmin) {
+        setPlatformTenants((current) => [...current, createdTenant]);
+        window.localStorage.setItem(
+          `platformWorkspace:${user.uid}`,
+          workspaceRef.id,
+        );
+      }
+      setTenant(createdTenant);
       setStatus("ready");
       setError("");
     },
-    [user],
+    [user, isPlatformAdmin],
   );
 
   const claimFacultyInvite = useCallback(
@@ -280,6 +358,21 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     [user],
   );
 
+  const selectTenant = useCallback(
+    async (tenantId: string) => {
+      if (!isPlatformAdmin)
+        throw new Error("Only the platform administrator can switch colleges.");
+      const selected = platformTenants.find((item) => item.id === tenantId);
+      if (!selected) throw new Error("College workspace was not found.");
+      if (user?.uid)
+        window.localStorage.setItem(`platformWorkspace:${user.uid}`, tenantId);
+      setTenant({ ...selected, role: "admin" });
+      setStatus("ready");
+      setError("");
+    },
+    [isPlatformAdmin, platformTenants, user?.uid],
+  );
+
   const updateWorkspace = useCallback(
     async (input: {
       name: string;
@@ -317,6 +410,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       status,
       user,
       tenant,
+      isPlatformAdmin,
+      platformTenants,
       error,
       signIn,
       register,
@@ -324,6 +419,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       sendPasswordReset,
       createWorkspace,
       claimFacultyInvite,
+      selectTenant,
       updateWorkspace,
       signOut,
     }),
@@ -332,6 +428,8 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       status,
       user,
       tenant,
+      isPlatformAdmin,
+      platformTenants,
       error,
       signIn,
       register,
@@ -339,6 +437,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       sendPasswordReset,
       createWorkspace,
       claimFacultyInvite,
+      selectTenant,
       updateWorkspace,
       signOut,
     ],

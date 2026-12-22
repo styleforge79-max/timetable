@@ -98,7 +98,9 @@ export function useCollection<T extends { id: string }>(name: string) {
     async (data: Omit<T, "id">, id?: string): Promise<string> => {
       if (mode === "cloud") {
         const facultyMayCreateRequest =
-          tenant?.role === "faculty" && name === "facultyLeaveRequests";
+          name === "facultyLeaveRequests" &&
+          (tenant?.role === "faculty" ||
+            (tenant?.role === "admin" && !!tenant.facultyId));
         const committeeMayPublishSchedule =
           tenant?.canManageProxy && name === "facultyProxySchedules";
         if (

@@ -16,6 +16,8 @@ const localContext: TenantContextValue = {
   mode: "local",
   status: "ready",
   user: null,
+  isPlatformAdmin: false,
+  platformTenants: [],
   tenant: {
     id: "local-workspace",
     name: "College Timetable",
@@ -29,6 +31,7 @@ const localContext: TenantContextValue = {
   sendPasswordReset: async () => localOnly(),
   createWorkspace: async () => localOnly(),
   claimFacultyInvite: async () => localOnly(),
+  selectTenant: async () => localOnly(),
   updateWorkspace: async () => localOnly(),
   signOut: async () => {},
 };

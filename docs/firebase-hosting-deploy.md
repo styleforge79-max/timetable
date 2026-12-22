@@ -1,20 +1,47 @@
-# Automatic Firebase Hosting deployment
+# Firebase Hosting, Firestore rules, and role setup
 
-The GitHub Actions workflow builds and deploys the static SPA to Firebase Hosting when `main` or `arena/1dbd0e85-timetable` is pushed. It deploys Hosting only; it does not deploy or modify Firestore rules or data. The Firebase project stays on Spark/free hosting—this workflow does not enable billing.
+The GitHub Actions workflow validates and builds the static SPA, deploys `firestore.rules`, and then deploys Firebase Hosting when `main` or `arena/1dbd0e85-timetable` is pushed. The project remains on Firebase Spark/free hosting; this workflow does not enable billing.
 
-## One-time setup: allow GitHub Actions to deploy
+## GitHub deployment credential
 
-The workflow expects a repository Actions secret named `FIREBASE_SERVICE_ACCOUNT`. Until it is configured, CI still runs typecheck, tests, and the Firebase static build, but skips the live deployment and reports a warning.
+The workflow expects a repository Actions secret named `FIREBASE_SERVICE_ACCOUNT`. Without it, CI still runs typecheck, tests, and the Firebase build, but skips the live deployment.
 
-1. In Google Cloud Console for project `timetable-86c1f`, create or select a dedicated service account for GitHub Hosting deployments.
-2. Grant it the **Firebase Hosting Admin** and **Firebase Rules Admin** roles. These are needed because the workflow deploys Hosting and Firestore rules together; do not grant broader project-owner permissions.
-3. Create a JSON key for that service account and download it securely.
+1. In Google Cloud project `timetable-86c1f`, use a dedicated GitHub deployment service account.
+2. Grant **Firebase Hosting Admin**, **Firebase Rules Admin**, and **Service Usage Viewer**. Enable the Cloud Firestore API in the project if it is not already enabled.
+3. Create a JSON key for the service account.
 4. In GitHub, open `styleforge79-max/timetable` → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
-5. Name the secret `FIREBASE_SERVICE_ACCOUNT` and paste the complete JSON key as its value. Save it; never commit the key or send it in chat.
-6. Delete the downloaded key file after the GitHub secret is saved, and revoke/rotate the key if it is ever exposed.
+5. Name it `FIREBASE_SERVICE_ACCOUNT` and paste the complete JSON key as the value. Never commit the key or send it in chat. Delete the downloaded key after saving it in GitHub.
 
-After the secret is present, push to `main` or `arena/1dbd0e85-timetable`, or run the workflow manually from GitHub Actions. Each successful run deploys the generated `dist/client` to the project's live Firebase Hosting site.
+Each successful workflow deploys Firestore rules first and Hosting second. If rules deployment fails, Hosting is skipped. The site uses `https://timetable-86c1f.web.app`.
 
-## Firestore rules deploy with Hosting
+## Access roles
 
-The workflow deploys `firestore.rules` first, then Hosting. If the rules step fails, the Hosting deploy is skipped. This is required for proxy committee permissions, published timetable reads, and dated proxy schedule sharing. Rules deployments change who can read and write Firestore, so review rule changes before merging or pushing them to the live branches.
+The workspace uses three kinds of access:
+
+- **Platform administrator (you):** cross-college access, can open every college workspace and create new college workspaces.
+- **College administrator / principal:** full administration inside that college; can assign member roles and link accounts to faculty profiles.
+- **Faculty:** only their own timetable, faculty profile, and leave requests. Up to three faculty accounts can additionally receive **Proxy committee** access to review/publish proxy plans. Committee members remain faculty and can still teach and request leave.
+
+A principal or committee member must be linked to a faculty record to use their own teaching timetable and submit leave as faculty. Invitations are accepted against the invited email; the invited user first creates/verifies their account, then an administrator promotes/links them in **Teachers / Faculty**.
+
+## One-time platform-administrator bootstrap
+
+Platform-admin access is deliberately not assignable from the app. The project owner provisions it directly in Firebase Console so a college administrator cannot grant global access to themselves.
+
+1. In Firebase Console → **Authentication → Users**, open the account that should be the platform administrator and copy its **UID**.
+2. Open **Firestore Database → Data** and create collection `platformAdmins`.
+3. Create a document whose document ID is exactly that UID, with fields:
+   - `role` — string: `superadmin`
+   - `enabled` — boolean: `true`
+4. Refresh the app and sign in with that account. It should show the college selector and a form to create additional college workspaces.
+
+Firestore rules allow the signed-in user to read only their own `platformAdmins/{uid}` record. All client create/update/delete access to this collection is denied. Only a trusted Firebase Console/project-owner action should add or remove platform administrators.
+
+## Create a college and assign roles
+
+1. The platform administrator creates the college workspace.
+2. Invite the principal's email and link the invite to the principal's faculty record.
+3. After the principal accepts the invite and is listed under **Teachers / Faculty**, set their account role to **College administrator**. Their faculty-profile link is retained so they can teach, see their own schedule, and request leave.
+4. Leave other staff as **Faculty**. Tick **Proxy committee** for the two or three faculty members who will review proxy plans; the UI caps the committee at three.
+
+Review rule changes before deploying: Firestore rules control all college data access. No billing upgrade is required for this workflow.

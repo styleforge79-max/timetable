@@ -100,9 +100,12 @@ function FacultiesPage() {
     members,
     ready: membersReady,
     error: membersError,
+    setMemberRole,
+    setFacultyProfile,
     setProxyCommittee,
   } = useTenantMembers();
   const [committeeError, setCommitteeError] = useState("");
+  const [roleError, setRoleError] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteFacultyId, setInviteFacultyId] = useState("");
   const [createdInviteCode, setCreatedInviteCode] = useState("");
@@ -362,6 +365,104 @@ function FacultiesPage() {
           ))}
         </div>
       </Card>
+      {workspace.mode === "cloud" && workspace.tenant?.role === "admin" && (
+        <Card className="mb-6 p-5">
+          <h2 className="font-semibold">College administrator (Principal)</h2>
+          <p className="mb-3 mt-1 text-xs text-slate-500">
+            Invite the principal as faculty first, then assign the College
+            administrator role here. Their faculty profile remains linked so
+            they can also teach and use the faculty timetable.
+          </p>
+          {roleError && (
+            <p className="mb-2 text-sm text-rose-700">{roleError}</p>
+          )}
+          <div className="space-y-2">
+            {members.map((member) => (
+              <label
+                key={member.uid}
+                className="flex flex-wrap items-center gap-3 rounded-md border p-3 text-sm"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">
+                    {items.find((item) => item.id === member.facultyId)?.name ||
+                      member.email ||
+                      "Workspace member"}
+                  </span>
+                  <span className="text-xs text-slate-500">
+                    {member.email || member.uid}
+                  </span>
+                </span>
+                <select
+                  aria-label={`Faculty profile for ${member.email || member.uid}`}
+                  value={member.facultyId || ""}
+                  onChange={(event) => {
+                    setRoleError("");
+                    void setFacultyProfile(
+                      member.uid,
+                      event.target.value,
+                    ).catch((cause) =>
+                      setRoleError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Could not link the faculty profile.",
+                      ),
+                    );
+                  }}
+                  className="rounded border bg-white px-2 py-1"
+                >
+                  <option value="">No faculty profile</option>
+                  {items.map((faculty) => (
+                    <option
+                      key={faculty.id}
+                      value={faculty.id}
+                      disabled={members.some(
+                        (other) =>
+                          other.uid !== member.uid &&
+                          other.facultyId === faculty.id,
+                      )}
+                    >
+                      {faculty.name}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label={`Role for ${member.email || member.uid}`}
+                  value={member.role}
+                  disabled={member.uid === workspace.user?.uid}
+                  onChange={(event) => {
+                    setRoleError("");
+                    void setMemberRole(
+                      member.uid,
+                      event.target.value as "admin" | "faculty",
+                    ).catch((cause) =>
+                      setRoleError(
+                        cause instanceof Error
+                          ? cause.message
+                          : "Could not update the account role.",
+                      ),
+                    );
+                  }}
+                  className="rounded border bg-white px-2 py-1"
+                >
+                  <option value="admin">College administrator</option>
+                  <option value="faculty">Faculty</option>
+                </select>
+                {member.facultyId && (
+                  <span className="w-full text-xs text-emerald-700">
+                    Linked to faculty profile — can teach
+                  </span>
+                )}
+              </label>
+            ))}
+            {membersReady && !members.length && (
+              <p className="text-sm text-slate-500">
+                No college members are linked yet. Invite the principal and
+                faculty first.
+              </p>
+            )}
+          </div>
+        </Card>
+      )}
       {workspace.mode === "cloud" && workspace.tenant?.role === "admin" && (
         <Card className="mb-6 p-5">
           <h2 className="font-semibold">Timetable committee</h2>
