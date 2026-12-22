@@ -18,7 +18,10 @@ Each successful workflow deploys Firestore rules first and Hosting second. If ru
 
 The workspace uses three kinds of access:
 
-- **Platform administrator (you):** cross-college access, can open every college workspace and create new college workspaces.
+- **Platform administrator (you):** cross-college access, can open every college workspace and create new college workspaces. The **Platform dashboard** lists each college with workspace activity counts and allows manual subscription tracking per college.
+
+The existing college and its timetable data remain in their current tenant. Registering a platform-admin document does not move or duplicate that data; it makes the existing account able to list and open all tenant workspaces. Subscription records are stored separately in `platformSubscriptions`, readable/writable only by platform admins. They are manual status/plan notes and do not process payments or enable Firebase billing.
+
 - **College administrator / principal:** full administration inside that college; can assign member roles and link accounts to faculty profiles.
 - **Faculty:** only their own timetable, faculty profile, and leave requests. Up to three faculty accounts can additionally receive **Proxy committee** access to review/publish proxy plans. Committee members remain faculty and can still teach and request leave.
 
@@ -33,7 +36,7 @@ Platform-admin access is deliberately not assignable from the app. The project o
 3. Create a document whose document ID is exactly that UID, with fields:
    - `role` — string: `superadmin`
    - `enabled` — boolean: `true`
-4. Refresh the app and sign in with that account. It should show the college selector and a form to create additional college workspaces.
+4. Refresh the app and sign in with that account. The **Platform dashboard** and college selector should appear; the sidebar can create additional workspaces.
 
 Firestore rules allow the signed-in user to read only their own `platformAdmins/{uid}` record. All client create/update/delete access to this collection is denied. Only a trusted Firebase Console/project-owner action should add or remove platform administrators.
 

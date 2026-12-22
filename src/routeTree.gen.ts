@@ -14,6 +14,7 @@ import { Route as BatchesRouteImport } from './routes/batches'
 import { Route as FacultiesRouteImport } from './routes/faculties'
 import { Route as FacultyRouteImport } from './routes/faculty'
 import { Route as ManualRouteImport } from './routes/manual'
+import { Route as PlatformRouteImport } from './routes/platform'
 import { Route as ProxyRouteImport } from './routes/proxy'
 import { Route as ProxyReviewRouteImport } from './routes/proxy-review'
 import { Route as RoomsRouteImport } from './routes/rooms'
@@ -45,6 +46,11 @@ const FacultyRoute = FacultyRouteImport.update({
 const ManualRoute = ManualRouteImport.update({
   id: '/manual',
   path: '/manual',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlatformRoute = PlatformRouteImport.update({
+  id: '/platform',
+  path: '/platform',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ProxyRoute = ProxyRouteImport.update({
@@ -89,6 +95,7 @@ export interface FileRoutesByFullPath {
   '/faculties': typeof FacultiesRoute
   '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
+  '/platform': typeof PlatformRoute
   '/proxy': typeof ProxyRoute
   '/proxy-review': typeof ProxyReviewRoute
   '/rooms': typeof RoomsRoute
@@ -103,6 +110,7 @@ export interface FileRoutesByTo {
   '/faculties': typeof FacultiesRoute
   '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
+  '/platform': typeof PlatformRoute
   '/proxy': typeof ProxyRoute
   '/proxy-review': typeof ProxyReviewRoute
   '/rooms': typeof RoomsRoute
@@ -118,6 +126,7 @@ export interface FileRoutesById {
   '/faculties': typeof FacultiesRoute
   '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
+  '/platform': typeof PlatformRoute
   '/proxy': typeof ProxyRoute
   '/proxy-review': typeof ProxyReviewRoute
   '/rooms': typeof RoomsRoute
@@ -134,6 +143,7 @@ export interface FileRouteTypes {
     | '/faculties'
     | '/faculty'
     | '/manual'
+    | '/platform'
     | '/proxy'
     | '/proxy-review'
     | '/rooms'
@@ -148,6 +158,7 @@ export interface FileRouteTypes {
     | '/faculties'
     | '/faculty'
     | '/manual'
+    | '/platform'
     | '/proxy'
     | '/proxy-review'
     | '/rooms'
@@ -162,6 +173,7 @@ export interface FileRouteTypes {
     | '/faculties'
     | '/faculty'
     | '/manual'
+    | '/platform'
     | '/proxy'
     | '/proxy-review'
     | '/rooms'
@@ -177,6 +189,7 @@ export interface RootRouteChildren {
   FacultiesRoute: typeof FacultiesRoute
   FacultyRoute: typeof FacultyRoute
   ManualRoute: typeof ManualRoute
+  PlatformRoute: typeof PlatformRoute
   ProxyRoute: typeof ProxyRoute
   ProxyReviewRoute: typeof ProxyReviewRoute
   RoomsRoute: typeof RoomsRoute
@@ -221,6 +234,13 @@ declare module '@tanstack/react-router' {
       path: '/manual'
       fullPath: '/manual'
       preLoaderRoute: typeof ManualRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/platform': {
+      id: '/platform'
+      path: '/platform'
+      fullPath: '/platform'
+      preLoaderRoute: typeof PlatformRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/proxy': {
@@ -281,6 +301,7 @@ const rootRouteChildren: RootRouteChildren = {
   FacultiesRoute: FacultiesRoute,
   FacultyRoute: FacultyRoute,
   ManualRoute: ManualRoute,
+  PlatformRoute: PlatformRoute,
   ProxyRoute: ProxyRoute,
   ProxyReviewRoute: ProxyReviewRoute,
   RoomsRoute: RoomsRoute,

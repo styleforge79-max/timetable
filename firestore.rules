@@ -45,6 +45,10 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    match /platformSubscriptions/{tenantId} {
+      allow get, list, create, update, delete: if platformAdmin();
+    }
+
     match /tenants/{tenantId} {
       allow get: if tenantMember(tenantId) || platformAdmin();
       allow list: if platformAdmin();
@@ -224,6 +228,7 @@ service cloud.firestore {
         return collectionName != 'tenants'
           && collectionName != 'userProfiles'
           && collectionName != 'platformAdmins'
+          && collectionName != 'platformSubscriptions'
           && collectionName != 'facultyInvites'
           && collectionName != 'faculties'
           && collectionName != 'facultySchedules'

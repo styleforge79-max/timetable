@@ -416,6 +416,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     useState<InstitutionType>("college");
   const [platformCreateError, setPlatformCreateError] = useState("");
   const [creatingCollege, setCreatingCollege] = useState(false);
+  const navItems = workspace.isPlatformAdmin
+    ? [{ to: "/platform", label: "Platform dashboard" }, ...NAV]
+    : NAV;
   const createCollege = async (event: FormEvent) => {
     event.preventDefault();
     if (!newCollegeName.trim()) return;
@@ -551,7 +554,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             </form>
           </details>
         )}
-        {NAV.map((item) => (
+        {navItems.map((item) => (
           <Link
             key={item.to}
             to={item.to}
