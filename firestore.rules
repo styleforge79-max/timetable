@@ -1,0 +1,182 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function memberPath(tenantId, userId) {
+      return /databases/$(database)/documents/tenants/$(tenantId)/members/$(userId);
+    }
+
+    function tenantMember(tenantId) {
+      return signedIn() && exists(memberPath(tenantId, request.auth.uid));
+    }
+
+    function tenantAdmin(tenantId) {
+      return tenantMember(tenantId)
+        && get(memberPath(tenantId, request.auth.uid)).data.role == 'admin';
+    }
+
+    function ownFacultyRecord(tenantId, facultyId) {
+      return tenantMember(tenantId)
+        && get(memberPath(tenantId, request.auth.uid)).data.role == 'faculty'
+        && get(memberPath(tenantId, request.auth.uid)).data.facultyId == facultyId;
+    }
+
+    match /tenants/{tenantId} {
+      allow get: if tenantMember(tenantId);
+      allow list: if false;
+      allow create: if signedIn()
+        && request.auth.token.email_verified == true
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && getAfter(memberPath(tenantId, request.auth.uid)).data.role == 'admin';
+      allow update: if tenantAdmin(tenantId)
+        && request.resource.data.ownerUid == resource.data.ownerUid;
+      allow delete: if false;
+
+      match /members/{userId} {
+        allow get: if signedIn()
+          && (userId == request.auth.uid || tenantAdmin(tenantId));
+        allow list: if tenantAdmin(tenantId);
+        allow create: if signedIn() && (
+          (userId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/tenants/$(tenantId)).data.ownerUid == request.auth.uid
+            && request.resource.data.role == 'admin')
+          || (userId == request.auth.uid
+            && request.auth.token.email_verified == true
+            && request.resource.data.role == 'faculty'
+            && request.resource.data.inviteCode is string
+            && get(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.tenantId == tenantId
+            && get(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.facultyId == request.resource.data.facultyId
+            && get(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.status == 'pending'
+            && get(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.email == request.auth.token.email
+            && getAfter(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.status == 'accepted'
+            && getAfter(/databases/$(database)/documents/facultyInvites/$(request.resource.data.inviteCode)).data.claimedBy == request.auth.uid)
+          || tenantAdmin(tenantId)
+        );
+        allow update, delete: if tenantAdmin(tenantId);
+      }
+    }
+
+    match /userProfiles/{userId} {
+      allow get: if signedIn() && userId == request.auth.uid;
+      allow list: if false;
+      allow create: if signedIn()
+        && userId == request.auth.uid
+        && getAfter(memberPath(request.resource.data.tenantId, request.auth.uid)).data.role == request.resource.data.role
+        && ((request.resource.data.role == 'admin'
+              && getAfter(memberPath(request.resource.data.tenantId, request.auth.uid)).data.facultyId == null)
+          || (request.resource.data.role == 'faculty'
+              && getAfter(memberPath(request.resource.data.tenantId, request.auth.uid)).data.facultyId == request.resource.data.facultyId));
+      allow update: if signedIn()
+        && userId == request.auth.uid
+        && request.resource.data.tenantId == resource.data.tenantId
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.facultyId == resource.data.facultyId
+        && tenantMember(resource.data.tenantId);
+      allow delete: if false;
+    }
+
+    match /facultyInvites/{inviteId} {
+      allow get: if (resource.data.tenantId is string && tenantAdmin(resource.data.tenantId))
+        || (signedIn()
+          && request.auth.token.email_verified == true
+          && resource.data.email == request.auth.token.email
+          && resource.data.status == 'pending');
+      allow list: if resource.data.tenantId is string && tenantAdmin(resource.data.tenantId);
+      allow create: if request.resource.data.tenantId is string
+        && tenantAdmin(request.resource.data.tenantId)
+        && request.resource.data.role == 'faculty'
+        && request.resource.data.status == 'pending'
+        && request.resource.data.email is string
+        && request.resource.data.facultyId is string;
+      allow update: if (resource.data.tenantId is string
+          && tenantAdmin(resource.data.tenantId))
+        || (signedIn()
+          && request.auth.token.email_verified == true
+          && resource.data.status == 'pending'
+          && resource.data.email == request.auth.token.email
+          && request.resource.data.tenantId == resource.data.tenantId
+          && request.resource.data.status == 'accepted'
+          && request.resource.data.claimedBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['status', 'claimedBy', 'acceptedAt'])
+          && getAfter(memberPath(resource.data.tenantId, request.auth.uid)).data.facultyId == resource.data.facultyId);
+      allow delete: if resource.data.tenantId is string && tenantAdmin(resource.data.tenantId);
+    }
+
+    match /faculties/{facultyId} {
+      allow get, list: if (resource.data.tenantId is string
+          && tenantAdmin(resource.data.tenantId))
+        || (resource.data.tenantId is string
+          && ownFacultyRecord(resource.data.tenantId, facultyId));
+      allow create: if request.resource.data.tenantId is string
+        && tenantAdmin(request.resource.data.tenantId);
+      allow update: if (resource.data.tenantId is string
+          && tenantAdmin(resource.data.tenantId))
+        || (ownFacultyRecord(resource.data.tenantId, facultyId)
+          && request.resource.data.tenantId == resource.data.tenantId
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['availability']));
+      allow delete: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+
+    match /facultySchedules/{scheduleId} {
+      allow get, list: if (resource.data.tenantId is string
+          && tenantAdmin(resource.data.tenantId))
+        || (resource.data.tenantId is string
+          && ownFacultyRecord(resource.data.tenantId, resource.data.facultyId));
+      allow create, update: if request.resource.data.tenantId is string
+        && tenantAdmin(request.resource.data.tenantId);
+      allow delete: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+
+    match /facultyLeaveRequests/{requestId} {
+      allow get, list: if (resource.data.tenantId is string
+          && tenantAdmin(resource.data.tenantId))
+        || (resource.data.tenantId is string
+          && ownFacultyRecord(resource.data.tenantId, resource.data.facultyId));
+      allow create: if request.resource.data.tenantId is string
+        && request.resource.data.status == 'pending'
+        && request.resource.data.facultyId is string
+        && ownFacultyRecord(request.resource.data.tenantId, request.resource.data.facultyId);
+      allow update: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId)
+        && request.resource.data.tenantId == resource.data.tenantId;
+      allow delete: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+
+    // Legacy top-level app collections remain tenant-tagged for backward-compatible
+    // document IDs. Workspace data can only be read or changed by its admins.
+    match /{collectionName}/{documentId} {
+      function isTenantData() {
+        return collectionName != 'tenants'
+          && collectionName != 'userProfiles'
+          && collectionName != 'facultyInvites'
+          && collectionName != 'faculties'
+          && collectionName != 'facultySchedules'
+          && collectionName != 'facultyLeaveRequests';
+      }
+
+      allow get, list: if isTenantData()
+        && resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+      allow create: if isTenantData()
+        && request.resource.data.tenantId is string
+        && tenantAdmin(request.resource.data.tenantId);
+      allow update: if isTenantData()
+        && resource.data.tenantId is string
+        && request.resource.data.tenantId == resource.data.tenantId
+        && tenantAdmin(resource.data.tenantId);
+      allow delete: if isTenantData()
+        && resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+  }
+}

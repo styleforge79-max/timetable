@@ -27,12 +27,18 @@ export type DivisionScope = "specific_group" | "entire_division";
 /** Normalise any stored group value to "" (entire division) or the group name. */
 export function normalizeGroup(group?: string | null): string {
   const g = (group || "").trim();
-  if (!g || g === "_" || g.toLowerCase() === ENTIRE_DIVISION_LABEL.toLowerCase()) return "";
+  if (
+    !g ||
+    g === "_" ||
+    g.toLowerCase() === ENTIRE_DIVISION_LABEL.toLowerCase()
+  )
+    return "";
   return g;
 }
 
 /** True when the value means "all groups of the parent division". */
-export const isEntireDivision = (group?: string | null) => normalizeGroup(group) === "";
+export const isEntireDivision = (group?: string | null) =>
+  normalizeGroup(group) === "";
 
 /** Explicit scope of an assignment/entry. */
 export const scopeOf = (group?: string | null): DivisionScope =>
@@ -55,13 +61,17 @@ export const sameScope = (a?: string | null, b?: string | null) =>
   normalizeGroup(a) === normalizeGroup(b);
 
 /** Every group configured under a parent division. */
-export function groupsOfDivision(batch: Batch | undefined, divisionName?: string): string[] {
+export function groupsOfDivision(
+  batch: Batch | undefined,
+  divisionName?: string,
+): string[] {
   if (!batch) return [];
   const divs = divisionName
     ? (batch.divisions || []).filter((d) => d.name === divisionName)
     : batch.divisions || [];
   const out: string[] = [];
-  for (const d of divs) for (const c of d.courses || []) if (c && !out.includes(c)) out.push(c);
+  for (const d of divs)
+    for (const c of d.courses || []) if (c && !out.includes(c)) out.push(c);
   return out;
 }
 
@@ -89,7 +99,9 @@ export function scopeLabel(
   const g = normalizeGroup(group);
   if (g) return g;
   const all = groupsOfDivision(batch, divisionName);
-  return all.length ? `${ENTIRE_DIVISION_LABEL} (${all.join(" + ")})` : ENTIRE_DIVISION_LABEL;
+  return all.length
+    ? `${ENTIRE_DIVISION_LABEL} (${all.join(" + ")})`
+    : ENTIRE_DIVISION_LABEL;
 }
 
 /**
@@ -101,4 +113,5 @@ export const schedulingUnitKey = (s: {
   batchId: string;
   divisionName?: string;
   subGroup?: string;
-}) => `${s.batchId}:${s.divisionName || "_"}:${normalizeGroup(s.subGroup) || "__ALL__"}`;
+}) =>
+  `${s.batchId}:${s.divisionName || "_"}:${normalizeGroup(s.subGroup) || "__ALL__"}`;

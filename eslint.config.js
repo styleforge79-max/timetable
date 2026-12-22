@@ -32,9 +32,20 @@ export default tseslint.config(
           ],
         },
       ],
-      "react-refresh/only-export-components": ["warn", { allowConstantExport: true }],
+      "react-refresh/only-export-components": [
+        "warn",
+        { allowConstantExport: true },
+      ],
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
   eslintPluginPrettier,
+  {
+    files: ["**/*.{ts,tsx}"],
+    rules: {
+      // Keep lint focused on correctness; formatting is handled separately to
+      // avoid rewriting legacy/generated UI files as part of feature changes.
+      "prettier/prettier": "off",
+    },
+  },
 );

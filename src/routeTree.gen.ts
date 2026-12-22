@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as BatchesRouteImport } from './routes/batches'
 import { Route as FacultiesRouteImport } from './routes/faculties'
+import { Route as FacultyRouteImport } from './routes/faculty'
 import { Route as ManualRouteImport } from './routes/manual'
 import { Route as ProxyRouteImport } from './routes/proxy'
 import { Route as RoomsRouteImport } from './routes/rooms'
@@ -33,6 +34,11 @@ const BatchesRoute = BatchesRouteImport.update({
 const FacultiesRoute = FacultiesRouteImport.update({
   id: '/faculties',
   path: '/faculties',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const FacultyRoute = FacultyRouteImport.update({
+  id: '/faculty',
+  path: '/faculty',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ManualRoute = ManualRouteImport.update({
@@ -75,6 +81,7 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/batches': typeof BatchesRoute
   '/faculties': typeof FacultiesRoute
+  '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
   '/proxy': typeof ProxyRoute
   '/rooms': typeof RoomsRoute
@@ -87,6 +94,7 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/batches': typeof BatchesRoute
   '/faculties': typeof FacultiesRoute
+  '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
   '/proxy': typeof ProxyRoute
   '/rooms': typeof RoomsRoute
@@ -100,6 +108,7 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/batches': typeof BatchesRoute
   '/faculties': typeof FacultiesRoute
+  '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
   '/proxy': typeof ProxyRoute
   '/rooms': typeof RoomsRoute
@@ -114,6 +123,7 @@ export interface FileRouteTypes {
     | '/'
     | '/batches'
     | '/faculties'
+    | '/faculty'
     | '/manual'
     | '/proxy'
     | '/rooms'
@@ -126,6 +136,7 @@ export interface FileRouteTypes {
     | '/'
     | '/batches'
     | '/faculties'
+    | '/faculty'
     | '/manual'
     | '/proxy'
     | '/rooms'
@@ -138,6 +149,7 @@ export interface FileRouteTypes {
     | '/'
     | '/batches'
     | '/faculties'
+    | '/faculty'
     | '/manual'
     | '/proxy'
     | '/rooms'
@@ -151,6 +163,7 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   BatchesRoute: typeof BatchesRoute
   FacultiesRoute: typeof FacultiesRoute
+  FacultyRoute: typeof FacultyRoute
   ManualRoute: typeof ManualRoute
   ProxyRoute: typeof ProxyRoute
   RoomsRoute: typeof RoomsRoute
@@ -181,6 +194,13 @@ declare module '@tanstack/react-router' {
       path: '/faculties'
       fullPath: '/faculties'
       preLoaderRoute: typeof FacultiesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/faculty': {
+      id: '/faculty'
+      path: '/faculty'
+      fullPath: '/faculty'
+      preLoaderRoute: typeof FacultyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/manual': {
@@ -239,6 +259,7 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   BatchesRoute: BatchesRoute,
   FacultiesRoute: FacultiesRoute,
+  FacultyRoute: FacultyRoute,
   ManualRoute: ManualRoute,
   ProxyRoute: ProxyRoute,
   RoomsRoute: RoomsRoute,

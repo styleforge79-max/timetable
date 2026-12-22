@@ -67,7 +67,10 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
   const headerBlockH = 74;
   const tableHeaderH = 38;
   const timeColW = 110;
-  const dayColW = Math.max(180, Math.floor((1480 - padX * 2 - timeColW) / days.length));
+  const dayColW = Math.max(
+    180,
+    Math.floor((1480 - padX * 2 - timeColW) / days.length),
+  );
   const tableW = timeColW + dayColW * days.length;
   const canvasW = tableW + padX * 2;
 
@@ -124,7 +127,11 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
   ctx.fillStyle = "#0f172a";
   ctx.font = "700 22px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(input.collegeName || "College Timetable", canvasW / 2, padY + 24);
+  ctx.fillText(
+    input.collegeName || "College Timetable",
+    canvasW / 2,
+    padY + 24,
+  );
 
   const subParts = [
     "Free Faculties Overview",
@@ -171,7 +178,8 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
     ctx.strokeRect(padX, y, timeColW, row.height);
 
     ctx.fillStyle = "#334155";
-    ctx.font = "600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+    ctx.font =
+      "600 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     const [tStart, tEnd] = row.timeLabel.split("–");
@@ -195,7 +203,8 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
         ctx.strokeRect(x, y, dayColW, row.height);
 
         ctx.fillStyle = "#b45309";
-        ctx.font = "italic 600 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.font =
+          "italic 600 13px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
         ctx.textAlign = "center";
         ctx.textBaseline = "middle";
         ctx.fillText("Recess", x + dayColW / 2, y + row.height / 2);
@@ -209,7 +218,8 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
 
       // Count pill badge
       const badgeText = `${cell.freeCount} / ${cell.totalFaculties} Free`;
-      ctx.font = "700 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+      ctx.font =
+        "700 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
       const badgeW = ctx.measureText(badgeText).width + 16;
       const bx = x + cellPadX;
       const by = y + cellPadY;
@@ -230,11 +240,13 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
       ctx.textBaseline = "middle";
       if (!cell.freeNames.length) {
         ctx.fillStyle = "#94a3b8";
-        ctx.font = "italic 500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.font =
+          "italic 500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
         ctx.fillText("None free", x + cellPadX, textY);
       } else {
         ctx.fillStyle = "#1e293b";
-        ctx.font = "500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
+        ctx.font =
+          "500 12px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
         for (const line of lines) {
           ctx.fillText(line, x + cellPadX, textY);
           textY += lineH;
@@ -250,10 +262,16 @@ export function downloadFreeFacultiesImage(input: FreeFacultyExportInput) {
   ctx.font = "400 11px system-ui, -apple-system, Segoe UI, Roboto, sans-serif";
   ctx.textAlign = "right";
   ctx.textBaseline = "middle";
-  ctx.fillText(`Generated on ${new Date().toLocaleDateString()}`, padX + tableW, y + footerH / 2 + 4);
+  ctx.fillText(
+    `Generated on ${new Date().toLocaleDateString()}`,
+    padX + tableW,
+    y + footerH / 2 + 4,
+  );
 
   const link = document.createElement("a");
-  const safeBase = (input.filenameBase || "free-faculties").replace(/\s+/g, "-").toLowerCase();
+  const safeBase = (input.filenameBase || "free-faculties")
+    .replace(/\s+/g, "-")
+    .toLowerCase();
   link.download = `${safeBase}.png`;
   link.href = canvas.toDataURL("image/png");
   link.click();

@@ -1,17 +1,40 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { AppShell } from "../components/AppShell";
-import { PageHeader, Card, Button, TextField, Select, Modal, IconButton } from "../components/ui-kit";
+import {
+  PageHeader,
+  Card,
+  Button,
+  TextField,
+  Select,
+  Modal,
+  IconButton,
+} from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
-import type { Batch, Faculty, Subject, SubjectAssignment, SubjectPriority, SubjectType } from "../lib/types";
+import type {
+  Batch,
+  Faculty,
+  Subject,
+  SubjectAssignment,
+  SubjectPriority,
+  SubjectType,
+} from "../lib/types";
 
 export const Route = createFileRoute("/subjects")({
   head: () => ({
     meta: [
       { title: "Subject Configuration — College Timetable" },
-      { name: "description", content: "Configure a subject completely on one screen: code, type, weekly theory and practical lectures, and unlimited faculty-division-group workload rows." },
+      {
+        name: "description",
+        content:
+          "Configure a subject completely on one screen: code, type, weekly theory and practical lectures, and unlimited faculty-division-group workload rows.",
+      },
       { property: "og:title", content: "Subject Configuration" },
-      { property: "og:description", content: "Single-screen subject setup with admin-entered workload as the source of truth." },
+      {
+        property: "og:description",
+        content:
+          "Single-screen subject setup with admin-entered workload as the source of truth.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -31,23 +54,38 @@ interface SubjectForm {
   assignments: SubjectAssignment[];
 }
 
-const EMPTY_ROW: SubjectAssignment = { facultyId: "", divisionName: "", group: "", theory: 0, practical: 0 };
+const EMPTY_ROW: SubjectAssignment = {
+  facultyId: "",
+  divisionName: "",
+  group: "",
+  theory: 0,
+  practical: 0,
+};
 const EMPTY: SubjectForm = {
-  code: "", name: "", subjectType: "Both", priority: 0, theoryCredits: 0, practicalCredits: 0,
-  batchId: "", parallelWithId: "", assignments: [{ ...EMPTY_ROW }],
+  code: "",
+  name: "",
+  subjectType: "Both",
+  priority: 0,
+  theoryCredits: 0,
+  practicalCredits: 0,
+  batchId: "",
+  parallelWithId: "",
+  assignments: [{ ...EMPTY_ROW }],
 };
 
 const sum = (rows: SubjectAssignment[], k: "theory" | "practical") =>
   rows.reduce((a, r) => a + (Math.floor(Number(r[k])) || 0), 0);
 
 function toSubject(form: SubjectForm): Omit<Subject, "id"> {
-  const rows = form.assignments.filter((r) => r.facultyId && (r.theory > 0 || r.practical > 0)).map((r) => ({
-    facultyId: r.facultyId,
-    divisionName: r.divisionName || "",
-    group: r.group || "",
-    theory: Math.max(0, Math.floor(Number(r.theory) || 0)),
-    practical: Math.max(0, Math.floor(Number(r.practical) || 0)),
-  }));
+  const rows = form.assignments
+    .filter((r) => r.facultyId && (r.theory > 0 || r.practical > 0))
+    .map((r) => ({
+      facultyId: r.facultyId,
+      divisionName: r.divisionName || "",
+      group: r.group || "",
+      theory: Math.max(0, Math.floor(Number(r.theory) || 0)),
+      practical: Math.max(0, Math.floor(Number(r.practical) || 0)),
+    }));
   const normalizedPriority: SubjectPriority =
     form.priority === -1 ? -1 : (Number(form.priority || 0) as SubjectPriority);
   return {
@@ -56,7 +94,10 @@ function toSubject(form: SubjectForm): Omit<Subject, "id"> {
     subjectType: form.subjectType,
     priority: normalizedPriority,
     theoryCredits: Math.max(0, Math.floor(Number(form.theoryCredits) || 0)),
-    practicalCredits: Math.max(0, Math.floor(Number(form.practicalCredits) || 0)),
+    practicalCredits: Math.max(
+      0,
+      Math.floor(Number(form.practicalCredits) || 0),
+    ),
     batchId: form.batchId,
     divisionName: "",
     subGroup: "",
@@ -71,7 +112,7 @@ function validate(form: SubjectForm): string | null {
   if (!form.batchId) return "Select a batch.";
 
   const rows = form.assignments.filter(
-    (r) => r.facultyId && (r.theory > 0 || r.practical > 0)
+    (r) => r.facultyId && (r.theory > 0 || r.practical > 0),
   );
 
   if (!rows.length) {
@@ -161,8 +202,13 @@ function SubjectsPage() {
       />
 
       <Card className="p-5 mb-6 border-t-4 border-t-indigo-600">
-        <SubjectFormFields form={form} setForm={setForm} batches={batches.items} faculties={faculties.items}
-          otherSubjects={subjects.items} />
+        <SubjectFormFields
+          form={form}
+          setForm={setForm}
+          batches={batches.items}
+          faculties={faculties.items}
+          otherSubjects={subjects.items}
+        />
         <div className="flex justify-end mt-5 pt-4 border-t">
           <Button onClick={handleAdd}>Save Subject</Button>
         </div>
@@ -187,66 +233,137 @@ function SubjectsPage() {
               const rows = s.assignments || [];
               return (
                 <tr key={s.id} className="border-t hover:bg-slate-50 align-top">
-                  <td className="p-3 font-mono text-xs text-slate-500">{s.code || "—"}</td>
+                  <td className="p-3 font-mono text-xs text-slate-500">
+                    {s.code || "—"}
+                  </td>
                   <td className="p-3 font-bold text-slate-800">
                     {s.name}
                     <div className="text-xs font-normal text-slate-500">
                       {b?.name}
-                      {s.priority === -1 ? " · Off" : s.priority ? ` · P${s.priority}` : ""}
+                      {s.priority === -1
+                        ? " · Off"
+                        : s.priority
+                          ? ` · P${s.priority}`
+                          : ""}
                     </div>
                   </td>
-                  <td className="p-3 text-center text-xs">{s.subjectType || "Both"}</td>
-                  <td className="p-3 text-center text-blue-700 font-bold">{s.theoryCredits}</td>
-                  <td className="p-3 text-center text-emerald-700 font-bold">{s.practicalCredits}</td>
+                  <td className="p-3 text-center text-xs">
+                    {s.subjectType || "Both"}
+                  </td>
+                  <td className="p-3 text-center text-blue-700 font-bold">
+                    {s.theoryCredits}
+                  </td>
+                  <td className="p-3 text-center text-emerald-700 font-bold">
+                    {s.practicalCredits}
+                  </td>
                   <td className="p-3 text-xs space-y-1">
                     {rows.map((r, i) => (
                       <div key={i} className="flex gap-2 items-center">
-                        <span className="font-semibold">{faculties.items.find((f) => f.id === r.facultyId)?.name || "?"}</span>
-                        <span className="text-slate-500">{r.divisionName || "All divisions"} · {r.group || "Entire Division"}</span>
-                        <span className="px-1.5 rounded bg-slate-100">T{r.theory} / P{r.practical}</span>
+                        <span className="font-semibold">
+                          {faculties.items.find((f) => f.id === r.facultyId)
+                            ?.name || "?"}
+                        </span>
+                        <span className="text-slate-500">
+                          {r.divisionName || "All divisions"} ·{" "}
+                          {r.group || "Entire Division"}
+                        </span>
+                        <span className="px-1.5 rounded bg-slate-100">
+                          T{r.theory} / P{r.practical}
+                        </span>
                       </div>
                     ))}
-                    {!rows.length && <span className="text-slate-400">Legacy subject — open Edit to add assignment rows.</span>}
+                    {!rows.length && (
+                      <span className="text-slate-400">
+                        Legacy subject — open Edit to add assignment rows.
+                      </span>
+                    )}
                   </td>
                   <td className="p-3 text-right">
                     <div className="inline-flex gap-1">
-                      <IconButton title="Edit" onClick={() => setEditing(s)}>✎</IconButton>
-                      <IconButton variant="danger" title="Delete" onClick={() => { if (confirm(`Delete subject "${s.name}"?`)) subjects.remove(s.id); }}>🗑</IconButton>
+                      <IconButton title="Edit" onClick={() => setEditing(s)}>
+                        ✎
+                      </IconButton>
+                      <IconButton
+                        variant="danger"
+                        title="Delete"
+                        onClick={() => {
+                          if (confirm(`Delete subject "${s.name}"?`))
+                            subjects.remove(s.id);
+                        }}
+                      >
+                        🗑
+                      </IconButton>
                     </div>
                   </td>
                 </tr>
               );
             })}
-            {!subjects.items.length && <tr><td colSpan={7} className="p-8 text-center text-slate-400">No subjects yet — configure your first subject above.</td></tr>}
+            {!subjects.items.length && (
+              <tr>
+                <td colSpan={7} className="p-8 text-center text-slate-400">
+                  No subjects yet — configure your first subject above.
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </Card>
 
       {editing && (
-        <EditSubjectModal key={editing.id} subject={editing} batches={batches.items} faculties={faculties.items}
+        <EditSubjectModal
+          key={editing.id}
+          subject={editing}
+          batches={batches.items}
+          faculties={faculties.items}
           otherSubjects={subjects.items.filter((x) => x.id !== editing.id)}
           onClose={() => setEditing(null)}
-          onSave={async (patch) => { await subjects.update(editing.id, patch); setEditing(null); }} />
+          onSave={async (patch) => {
+            await subjects.update(editing.id, patch);
+            setEditing(null);
+          }}
+        />
       )}
     </AppShell>
   );
 }
 
-function SubjectFormFields({ form, setForm, batches, faculties, otherSubjects }: {
-  form: SubjectForm; setForm: (f: SubjectForm) => void;
-  batches: Batch[]; faculties: Faculty[]; otherSubjects: Subject[];
+function SubjectFormFields({
+  form,
+  setForm,
+  batches,
+  faculties,
+  otherSubjects,
+}: {
+  form: SubjectForm;
+  setForm: (f: SubjectForm) => void;
+  batches: Batch[];
+  faculties: Faculty[];
+  otherSubjects: Subject[];
 }) {
   const batch = batches.find((b) => b.id === form.batchId);
   const divisions = batch?.divisions || [];
   const groupsFor = (divisionName: string) => {
     const d = divisions.find((x) => x.name === divisionName);
-    return d ? d.courses : Array.from(new Set(divisions.flatMap((x) => x.courses)));
+    return d
+      ? d.courses
+      : Array.from(new Set(divisions.flatMap((x) => x.courses)));
   };
 
   const setRow = (i: number, patch: Partial<SubjectAssignment>) =>
-    setForm({ ...form, assignments: form.assignments.map((r, idx) => (idx === i ? { ...r, ...patch } : r)) });
+    setForm({
+      ...form,
+      assignments: form.assignments.map((r, idx) =>
+        idx === i ? { ...r, ...patch } : r,
+      ),
+    });
 
-  const totals = useMemo(() => ({ t: sum(form.assignments, "theory"), p: sum(form.assignments, "practical") }), [form.assignments]);
+  const totals = useMemo(
+    () => ({
+      t: sum(form.assignments, "theory"),
+      p: sum(form.assignments, "practical"),
+    }),
+    [form.assignments],
+  );
   const tOk = totals.t === Math.floor(Number(form.theoryCredits) || 0);
   const pOk = totals.p === Math.floor(Number(form.practicalCredits) || 0);
   const theoryDisabled = form.subjectType === "Practical";
@@ -255,64 +372,179 @@ function SubjectFormFields({ form, setForm, batches, faculties, otherSubjects }:
   return (
     <div className="space-y-5">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <TextField label="Subject Code" value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} placeholder="e.g. CS-301" maxLength={20} />
-        <TextField label="Subject Name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="e.g. Advanced Java" maxLength={100} />
-        <Select label="Subject Type" value={form.subjectType}
+        <TextField
+          label="Subject Code"
+          value={form.code}
+          onChange={(e) => setForm({ ...form, code: e.target.value })}
+          placeholder="e.g. CS-301"
+          maxLength={20}
+        />
+        <TextField
+          label="Subject Name"
+          value={form.name}
+          onChange={(e) => setForm({ ...form, name: e.target.value })}
+          placeholder="e.g. Advanced Java"
+          maxLength={100}
+        />
+        <Select
+          label="Subject Type"
+          value={form.subjectType}
           onChange={(e) => {
             const st = e.target.value as SubjectType;
             setForm({
-              ...form, subjectType: st,
+              ...form,
+              subjectType: st,
               theoryCredits: st === "Practical" ? 0 : form.theoryCredits,
               practicalCredits: st === "Theory" ? 0 : form.practicalCredits,
             });
-          }}>
+          }}
+        >
           <option value="Theory">Theory</option>
           <option value="Practical">Practical</option>
           <option value="Both">Both</option>
         </Select>
-        <Select label="Batch (Year)" value={form.batchId} onChange={(e) => setForm({ ...form, batchId: e.target.value, assignments: form.assignments.map((r) => ({ ...r, divisionName: "", group: "" })) })}>
+        <Select
+          label="Batch (Year)"
+          value={form.batchId}
+          onChange={(e) =>
+            setForm({
+              ...form,
+              batchId: e.target.value,
+              assignments: form.assignments.map((r) => ({
+                ...r,
+                divisionName: "",
+                group: "",
+              })),
+            })
+          }
+        >
           <option value="">Select Batch…</option>
-          {batches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}
+          {batches.map((b) => (
+            <option key={b.id} value={b.id}>
+              {b.name}
+            </option>
+          ))}
         </Select>
 
-        <TextField label="Theory Lectures / week" type="number" min={0} max={40} disabled={theoryDisabled}
-          value={form.theoryCredits} onChange={(e) => setForm({ ...form, theoryCredits: Number(e.target.value) })} />
-        <TextField label="Practical Lectures / week" type="number" min={0} max={40} disabled={practicalDisabled}
-          value={form.practicalCredits} onChange={(e) => setForm({ ...form, practicalCredits: Number(e.target.value) })} />
-        <Select label="Priority (Slot Preference)" value={String(form.priority)}
-          onChange={(e) => setForm({ ...form, priority: Number(e.target.value) as SubjectPriority })}>
+        <TextField
+          label="Theory Lectures / week"
+          type="number"
+          min={0}
+          max={40}
+          disabled={theoryDisabled}
+          value={form.theoryCredits}
+          onChange={(e) =>
+            setForm({ ...form, theoryCredits: Number(e.target.value) })
+          }
+        />
+        <TextField
+          label="Practical Lectures / week"
+          type="number"
+          min={0}
+          max={40}
+          disabled={practicalDisabled}
+          value={form.practicalCredits}
+          onChange={(e) =>
+            setForm({ ...form, practicalCredits: Number(e.target.value) })
+          }
+        />
+        <Select
+          label="Priority (Slot Preference)"
+          value={String(form.priority)}
+          onChange={(e) =>
+            setForm({
+              ...form,
+              priority: Number(e.target.value) as SubjectPriority,
+            })
+          }
+        >
           <option value="-1">Off (No early/late preference)</option>
           <option value="0">Auto (by credits: 6→High, 4→Med, 2→Low)</option>
           <option value="1">1 — High (Early slots)</option>
           <option value="2">2 — Medium</option>
           <option value="3">3 — Low (Last slots)</option>
         </Select>
-        <Select label="Parallel / Elective Subject" value={form.parallelWithId} onChange={(e) => setForm({ ...form, parallelWithId: e.target.value })}>
+        <Select
+          label="Parallel / Elective Subject"
+          value={form.parallelWithId}
+          onChange={(e) => setForm({ ...form, parallelWithId: e.target.value })}
+        >
           <option value="">None</option>
-          {otherSubjects.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          {otherSubjects.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
         </Select>
       </div>
 
       <div>
         <div className="flex items-center justify-between mb-2">
-          <span className="font-semibold text-slate-700 text-sm">Faculty Assignments <span className="font-normal text-slate-500">(admin-entered workload is the source of truth — lectures are allocated sequentially, row by row)</span></span>
-          <Button variant="secondary" onClick={() => setForm({ ...form, assignments: [...form.assignments, { ...EMPTY_ROW }] })}>+ Add Row</Button>
+          <span className="font-semibold text-slate-700 text-sm">
+            Faculty Assignments{" "}
+            <span className="font-normal text-slate-500">
+              (admin-entered workload is the source of truth — lectures are
+              allocated sequentially, row by row)
+            </span>
+          </span>
+          <Button
+            variant="secondary"
+            onClick={() =>
+              setForm({
+                ...form,
+                assignments: [...form.assignments, { ...EMPTY_ROW }],
+              })
+            }
+          >
+            + Add Row
+          </Button>
         </div>
         <div className="space-y-2">
           {form.assignments.map((row, i) => (
-            <div key={i} className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end bg-slate-50 p-3 rounded-md">
-              <Select label="Faculty" value={row.facultyId} onChange={(e) => setRow(i, { facultyId: e.target.value })}>
+            <div
+              key={i}
+              className="grid grid-cols-2 md:grid-cols-6 gap-2 items-end bg-slate-50 p-3 rounded-md"
+            >
+              <Select
+                label="Faculty"
+                value={row.facultyId}
+                onChange={(e) => setRow(i, { facultyId: e.target.value })}
+              >
                 <option value="">Select…</option>
-                {faculties.map((f) => <option key={f.id} value={f.id}>{f.name} ({f.shift})</option>)}
+                {faculties.map((f) => (
+                  <option key={f.id} value={f.id}>
+                    {f.name} ({f.shift})
+                  </option>
+                ))}
               </Select>
-              <Select label="Division / Class" value={row.divisionName} onChange={(e) => setRow(i, { divisionName: e.target.value, group: "" })}>
+              <Select
+                label="Division / Class"
+                value={row.divisionName}
+                onChange={(e) =>
+                  setRow(i, { divisionName: e.target.value, group: "" })
+                }
+              >
                 <option value="">All divisions</option>
-                {divisions.map((d) => <option key={d.name} value={d.name}>{d.name}</option>)}
+                {divisions.map((d) => (
+                  <option key={d.name} value={d.name}>
+                    {d.name}
+                  </option>
+                ))}
               </Select>
               <div>
-                <Select label="Scope (group)" value={row.group} onChange={(e) => setRow(i, { group: e.target.value })}>
-                  <option value="">Entire Division — all groups together</option>
-                  {groupsFor(row.divisionName).map((g) => <option key={g} value={g}>Only {g}</option>)}
+                <Select
+                  label="Scope (group)"
+                  value={row.group}
+                  onChange={(e) => setRow(i, { group: e.target.value })}
+                >
+                  <option value="">
+                    Entire Division — all groups together
+                  </option>
+                  {groupsFor(row.divisionName).map((g) => (
+                    <option key={g} value={g}>
+                      Only {g}
+                    </option>
+                  ))}
                 </Select>
                 <div className="mt-1 text-[11px] text-slate-500">
                   {row.group
@@ -320,36 +552,97 @@ function SubjectFormFields({ form, setForm, batches, faculties, otherSubjects }:
                     : `One common lecture for: ${groupsFor(row.divisionName).join(" + ") || "the whole class"}. Counted once.`}
                 </div>
               </div>
-              <TextField label="Theory / week" type="number" min={0} max={40} disabled={theoryDisabled}
-                value={row.theory} onChange={(e) => setRow(i, { theory: Number(e.target.value) })} />
-              <TextField label="Practical / week" type="number" min={0} max={40} disabled={practicalDisabled}
-                value={row.practical} onChange={(e) => setRow(i, { practical: Number(e.target.value) })} />
+              <TextField
+                label="Theory / week"
+                type="number"
+                min={0}
+                max={40}
+                disabled={theoryDisabled}
+                value={row.theory}
+                onChange={(e) => setRow(i, { theory: Number(e.target.value) })}
+              />
+              <TextField
+                label="Practical / week"
+                type="number"
+                min={0}
+                max={40}
+                disabled={practicalDisabled}
+                value={row.practical}
+                onChange={(e) =>
+                  setRow(i, { practical: Number(e.target.value) })
+                }
+              />
               <div className="flex justify-end">
-                <IconButton variant="danger" title="Remove row"
-                  onClick={() => setForm({ ...form, assignments: form.assignments.filter((_, idx) => idx !== i) })}>🗑</IconButton>
+                <IconButton
+                  variant="danger"
+                  title="Remove row"
+                  onClick={() =>
+                    setForm({
+                      ...form,
+                      assignments: form.assignments.filter(
+                        (_, idx) => idx !== i,
+                      ),
+                    })
+                  }
+                >
+                  🗑
+                </IconButton>
               </div>
             </div>
           ))}
-          {!form.assignments.length && <div className="text-xs text-slate-400 p-3">No assignment rows — add at least one.</div>}
+          {!form.assignments.length && (
+            <div className="text-xs text-slate-400 p-3">
+              No assignment rows — add at least one.
+            </div>
+          )}
         </div>
         <div className="flex gap-3 mt-3 text-xs">
-          <span className={`px-2 py-1 rounded ${tOk ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>Theory rows: {totals.t} / {Math.floor(Number(form.theoryCredits) || 0)}</span>
-          <span className={`px-2 py-1 rounded ${pOk ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>Practical rows: {totals.p} / {Math.floor(Number(form.practicalCredits) || 0)}</span>
-          <span className="px-2 py-1 rounded bg-slate-100 text-slate-700">Total weekly slots: {totals.t + totals.p}</span>
+          <span
+            className={`px-2 py-1 rounded ${tOk ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}
+          >
+            Theory rows: {totals.t} /{" "}
+            {Math.floor(Number(form.theoryCredits) || 0)}
+          </span>
+          <span
+            className={`px-2 py-1 rounded ${pOk ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}
+          >
+            Practical rows: {totals.p} /{" "}
+            {Math.floor(Number(form.practicalCredits) || 0)}
+          </span>
+          <span className="px-2 py-1 rounded bg-slate-100 text-slate-700">
+            Total weekly slots: {totals.t + totals.p}
+          </span>
         </div>
       </div>
     </div>
   );
 }
 
-function EditSubjectModal({ subject, batches, faculties, otherSubjects, onClose, onSave }: {
-  subject: Subject; batches: Batch[]; faculties: Faculty[]; otherSubjects: Subject[];
-  onClose: () => void; onSave: (p: Partial<Subject>) => Promise<void>;
+function EditSubjectModal({
+  subject,
+  batches,
+  faculties,
+  otherSubjects,
+  onClose,
+  onSave,
+}: {
+  subject: Subject;
+  batches: Batch[];
+  faculties: Faculty[];
+  otherSubjects: Subject[];
+  onClose: () => void;
+  onSave: (p: Partial<Subject>) => Promise<void>;
 }) {
   const [form, setForm] = useState<SubjectForm>({
     code: subject.code || "",
     name: subject.name,
-    subjectType: subject.subjectType || (subject.practicalCredits > 0 && subject.theoryCredits > 0 ? "Both" : subject.practicalCredits > 0 ? "Practical" : "Theory"),
+    subjectType:
+      subject.subjectType ||
+      (subject.practicalCredits > 0 && subject.theoryCredits > 0
+        ? "Both"
+        : subject.practicalCredits > 0
+          ? "Practical"
+          : "Theory"),
     priority: subject.priority ?? 0,
     theoryCredits: subject.theoryCredits,
     practicalCredits: subject.practicalCredits,
@@ -367,16 +660,35 @@ function EditSubjectModal({ subject, batches, faculties, otherSubjects, onClose,
   });
 
   return (
-    <Modal open onClose={onClose} title={`Edit Subject: ${subject.name}`} size="lg"
-      footer={<>
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={() => {
-          const err = validate(form);
-          if (err) return alert(err);
-          onSave(toSubject(form));
-        }}>Save Changes</Button>
-      </>}>
-      <SubjectFormFields form={form} setForm={setForm} batches={batches} faculties={faculties} otherSubjects={otherSubjects} />
+    <Modal
+      open
+      onClose={onClose}
+      title={`Edit Subject: ${subject.name}`}
+      size="lg"
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => {
+              const err = validate(form);
+              if (err) return alert(err);
+              onSave(toSubject(form));
+            }}
+          >
+            Save Changes
+          </Button>
+        </>
+      }
+    >
+      <SubjectFormFields
+        form={form}
+        setForm={setForm}
+        batches={batches}
+        faculties={faculties}
+        otherSubjects={otherSubjects}
+      />
     </Modal>
   );
 }

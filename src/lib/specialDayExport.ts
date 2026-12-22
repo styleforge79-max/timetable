@@ -1,4 +1,11 @@
-import type { Batch, Day, Faculty, Room, Subject, TimetableEntry } from "./types";
+import type {
+  Batch,
+  Day,
+  Faculty,
+  Room,
+  Subject,
+  TimetableEntry,
+} from "./types";
 import type { SlotDef } from "./scheduler";
 import { toHM, toMin } from "./timeUtils";
 import type { ExportMeta } from "./exporters";
@@ -40,9 +47,13 @@ interface MatrixTable {
   otherColWidthExcel: number;
 }
 
-const byId = <T extends { id: string }>(list: T[]) => new Map(list.map((i) => [i.id, i]));
+const byId = <T extends { id: string }>(list: T[]) =>
+  new Map(list.map((i) => [i.id, i]));
 
-function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportScope): MatrixTable[] {
+function buildSpecialDayTables(
+  input: SpecialExportInput,
+  scope: SpecialExportScope,
+): MatrixTable[] {
   const {
     entries,
     entryMeta = {},
@@ -69,10 +80,13 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
   const facName = (id: string) => facMap.get(id)?.name || "—";
   const roomName = (id: string) => roomMap.get(id)?.name || "—";
   const classLabel = (e: TimetableEntry) =>
-    [batchMap.get(e.batchId)?.name, e.divisionName, e.subGroup].filter(Boolean).join(" • ");
+    [batchMap.get(e.batchId)?.name, e.divisionName, e.subGroup]
+      .filter(Boolean)
+      .join(" • ");
 
   const slotLabel = (s: SlotDef) => `${toHM(s.start)}–${toHM(s.end)}`;
-  const inSlot = (e: TimetableEntry, s: SlotDef) => toMin(e.start) < s.end && toMin(e.end) > s.start;
+  const inSlot = (e: TimetableEntry, s: SlotDef) =>
+    toMin(e.start) < s.end && toMin(e.end) > s.start;
 
   const tables: MatrixTable[] = [];
 
@@ -90,18 +104,31 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
 
     const allDivCols: DivCol[] = batches.flatMap((b) => {
       if (!b.divisions?.length) {
-        return [{ key: `${b.id}::`, batchId: b.id, divisionName: "", label: b.name, shift: "Morning" as const }];
+        return [
+          {
+            key: `${b.id}::`,
+            batchId: b.id,
+            divisionName: "",
+            label: b.name,
+            shift: "Morning" as const,
+          },
+        ];
       }
       return b.divisions.map((d) => ({
         key: `${b.id}::${d.name}`,
         batchId: b.id,
         divisionName: d.name,
         label: `${b.name} • ${d.name}`,
-        shift: d.shift === "Afternoon" ? ("Afternoon" as const) : ("Morning" as const),
+        shift:
+          d.shift === "Afternoon"
+            ? ("Afternoon" as const)
+            : ("Morning" as const),
       }));
     });
 
-    const usedDivKeys = new Set(entries.map((e) => `${e.batchId}::${e.divisionName || ""}`));
+    const usedDivKeys = new Set(
+      entries.map((e) => `${e.batchId}::${e.divisionName || ""}`),
+    );
     const activeCols = classKeys.length
       ? allDivCols.filter((c) => classKeys.includes(c.key))
       : allDivCols.filter((c) => usedDivKeys.has(c.key));
@@ -109,7 +136,12 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
     const morningCols = activeCols.filter((c) => c.shift === "Morning");
     const afternoonCols = activeCols.filter((c) => c.shift === "Afternoon");
 
-    const buildDivisionTable = (label: string, sheetName: string, cols: DivCol[], slots: SlotDef[]) => {
+    const buildDivisionTable = (
+      label: string,
+      sheetName: string,
+      cols: DivCol[],
+      slots: SlotDef[],
+    ) => {
       if (!cols.length || !slots.length) return;
       const rows: MatrixTable["rows"] = [];
 
@@ -120,15 +152,23 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
             isBreak: true,
             cells: [
               { text: `${toHM(prev.end)}–${toHM(slot.start)}`, kind: "break" },
-              ...cols.map(() => ({ text: `RECESS / BREAK (${slot.start - prev.end} min)`, kind: "break" as const })),
+              ...cols.map(() => ({
+                text: `RECESS / BREAK (${slot.start - prev.end} min)`,
+                kind: "break" as const,
+              })),
             ],
           });
         }
 
-        const cells: MatrixTable["rows"][number]["cells"] = [{ text: slotLabel(slot), kind: "label" }];
+        const cells: MatrixTable["rows"][number]["cells"] = [
+          { text: slotLabel(slot), kind: "label" },
+        ];
         for (const c of cols) {
           const cellEntries = entries.filter(
-            (e) => e.batchId === c.batchId && (e.divisionName || "") === c.divisionName && inSlot(e, slot),
+            (e) =>
+              e.batchId === c.batchId &&
+              (e.divisionName || "") === c.divisionName &&
+              inSlot(e, slot),
           );
           if (!cellEntries.length) {
             cells.push({ text: "—", kind: "free" });
@@ -148,7 +188,10 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
             })
             .join("\n──────────\n");
 
-          cells.push({ text, kind: cellEntries.length > 1 ? "split" : "normal" });
+          cells.push({
+            text,
+            kind: cellEntries.length > 1 ? "split" : "normal",
+          });
         }
         rows.push({ cells });
       });
@@ -169,12 +212,32 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
     const aSlotsToUse = afternoonSlots.length ? afternoonSlots : gridSlots;
 
     if (morningCols.length && afternoonCols.length) {
-      buildDivisionTable("Morning Session", "Division - Morning", morningCols, mSlotsToUse);
-      buildDivisionTable("Afternoon Session", "Division - Afternoon", afternoonCols, aSlotsToUse);
+      buildDivisionTable(
+        "Morning Session",
+        "Division - Morning",
+        morningCols,
+        mSlotsToUse,
+      );
+      buildDivisionTable(
+        "Afternoon Session",
+        "Division - Afternoon",
+        afternoonCols,
+        aSlotsToUse,
+      );
     } else if (morningCols.length) {
-      buildDivisionTable("Morning Session", "Division-wise", morningCols, mSlotsToUse);
+      buildDivisionTable(
+        "Morning Session",
+        "Division-wise",
+        morningCols,
+        mSlotsToUse,
+      );
     } else if (afternoonCols.length) {
-      buildDivisionTable("Afternoon Session", "Division-wise", afternoonCols, aSlotsToUse);
+      buildDivisionTable(
+        "Afternoon Session",
+        "Division-wise",
+        afternoonCols,
+        aSlotsToUse,
+      );
     }
   }
 
@@ -235,7 +298,9 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
     const activeRooms = rooms
       .filter((r) => !blockedSet.has(r.id) || usedRoomIds.has(r.id))
       .sort((a, b) => {
-        const tDiff = (a.type === "Computer Lab" ? 1 : 0) - (b.type === "Computer Lab" ? 1 : 0);
+        const tDiff =
+          (a.type === "Computer Lab" ? 1 : 0) -
+          (b.type === "Computer Lab" ? 1 : 0);
         if (tDiff !== 0) return tDiff;
         return a.name.localeCompare(b.name, undefined, { numeric: true });
       });
@@ -245,7 +310,10 @@ function buildSpecialDayTables(input: SpecialExportInput, scope: SpecialExportSc
       const rows: MatrixTable["rows"] = activeRooms.map((r) => {
         const roomEntries = entries.filter((e) => e.roomId === r.id);
         const cells: MatrixTable["rows"][number]["cells"] = [
-          { text: `${r.name}\n(${r.type === "Computer Lab" ? "Lab" : "Room"})`, kind: "label" },
+          {
+            text: `${r.name}\n(${r.type === "Computer Lab" ? "Lab" : "Room"})`,
+            kind: "label",
+          },
         ];
         for (const slot of slots) {
           const hit = roomEntries.filter((e) => inSlot(e, slot));
@@ -296,7 +364,10 @@ export async function exportSpecialDayPdf(
   if (!tables.length) return;
 
   onProgress?.(5, "Loading PDF engine…");
-  const [{ jsPDF }, autoTableMod] = await Promise.all([import("jspdf"), import("jspdf-autotable")]);
+  const [{ jsPDF }, autoTableMod] = await Promise.all([
+    import("jspdf"),
+    import("jspdf-autotable"),
+  ]);
   const autoTable = autoTableMod.default;
   await yieldToUI();
 
@@ -309,7 +380,9 @@ export async function exportSpecialDayPdf(
 
     doc.setFontSize(14);
     doc.setTextColor(15, 23, 42);
-    doc.text(input.meta.collegeName || "College Timetable", pageW / 2, 12, { align: "center" });
+    doc.text(input.meta.collegeName || "College Timetable", pageW / 2, 12, {
+      align: "center",
+    });
 
     doc.setFontSize(9.5);
     doc.setTextColor(71, 85, 105);
@@ -317,7 +390,9 @@ export async function exportSpecialDayPdf(
 
     doc.setFontSize(11.5);
     doc.setTextColor(30, 41, 59);
-    doc.text(`${tbl.title}  (${tbl.subtitle})`, pageW / 2, 23.5, { align: "center" });
+    doc.text(`${tbl.title}  (${tbl.subtitle})`, pageW / 2, 23.5, {
+      align: "center",
+    });
 
     const body = tbl.rows.map((r) => r.cells.map((c) => c.text));
     const colCount = tbl.head.length;
@@ -376,12 +451,16 @@ export async function exportSpecialDayPdf(
         } else if (cellDef.kind === "split") {
           data.cell.styles.fillColor = [238, 242, 255];
         } else if (cellDef.kind === "normal") {
-          data.cell.styles.fillColor = data.row.index % 2 === 0 ? [255, 255, 255] : [248, 250, 252];
+          data.cell.styles.fillColor =
+            data.row.index % 2 === 0 ? [255, 255, 255] : [248, 250, 252];
         }
       },
     });
 
-    onProgress?.(10 + Math.round(((tIdx + 1) / tables.length) * 80), `Rendering ${tbl.title}…`);
+    onProgress?.(
+      10 + Math.round(((tIdx + 1) / tables.length) * 80),
+      `Rendering ${tbl.title}…`,
+    );
     await yieldToUI();
   }
 
@@ -390,7 +469,12 @@ export async function exportSpecialDayPdf(
     doc.setPage(p);
     doc.setFontSize(8);
     doc.setTextColor(100, 116, 139);
-    doc.text(`Page ${p} of ${pages}`, pageW - 10, doc.internal.pageSize.getHeight() - 5, { align: "right" });
+    doc.text(
+      `Page ${p} of ${pages}`,
+      pageW - 10,
+      doc.internal.pageSize.getHeight() - 5,
+      { align: "right" },
+    );
   }
 
   onProgress?.(95, "Saving PDF…");
@@ -425,7 +509,11 @@ export async function exportSpecialDayExcel(
 
   const usedNames = new Set<string>();
   const uniqueName = (raw: string) => {
-    const base = raw.replace(/[\\/*?:[\]]/g, "-").trim().slice(0, 31) || "Sheet";
+    const base =
+      raw
+        .replace(/[\\/*?:[\]]/g, "-")
+        .trim()
+        .slice(0, 31) || "Sheet";
     if (!usedNames.has(base)) {
       usedNames.add(base);
       return base;
@@ -449,7 +537,14 @@ export async function exportSpecialDayExcel(
         fitToPage: true,
         fitToWidth: 1,
         fitToHeight: 0,
-        margins: { left: 0.3, right: 0.3, top: 0.4, bottom: 0.4, header: 0.2, footer: 0.2 },
+        margins: {
+          left: 0.3,
+          right: 0.3,
+          top: 0.4,
+          bottom: 0.4,
+          header: 0.2,
+          footer: 0.2,
+        },
         printTitlesRow: "4:4",
       },
     });
@@ -459,14 +554,22 @@ export async function exportSpecialDayExcel(
 
     // Header rows (1..3)
     const headers = [
-      { text: input.meta.collegeName || "College Timetable", size: 15, bold: true },
+      {
+        text: input.meta.collegeName || "College Timetable",
+        size: 15,
+        bold: true,
+      },
       { text: input.meta.timetableName, size: 10, bold: false },
       { text: `${tbl.title}  —  ${tbl.subtitle}`, size: 11, bold: true },
     ];
     headers.forEach((h, i) => {
       const r = ws.getRow(i + 1);
       r.getCell(1).value = h.text;
-      r.getCell(1).font = { size: h.size, bold: h.bold, color: { argb: "FF0F172A" } };
+      r.getCell(1).font = {
+        size: h.size,
+        bold: h.bold,
+        color: { argb: "FF0F172A" },
+      };
       r.getCell(1).alignment = { horizontal: "center", vertical: "middle" };
       ws.mergeCells(`A${i + 1}:${lastCol}${i + 1}`);
       r.height = h.size + 8;
@@ -478,8 +581,16 @@ export async function exportSpecialDayExcel(
       const cell = headRow.getCell(i + 1);
       cell.value = label;
       cell.font = { bold: true, size: 10, color: { argb: "FFFFFFFF" } };
-      cell.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF1E293B" } };
+      cell.alignment = {
+        horizontal: "center",
+        vertical: "middle",
+        wrapText: true,
+      };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FF1E293B" },
+      };
       cell.border = {
         top: { style: "thin", color: { argb: "FF1E293B" } },
         left: { style: "thin", color: { argb: "FF475569" } },
@@ -506,20 +617,44 @@ export async function exportSpecialDayExcel(
 
         if (c.kind === "break") {
           xc.font = { bold: true, size: 9.5, color: { argb: "FF92400E" } };
-          xc.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFEF3C7" } };
+          xc.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFFEF3C7" },
+          };
           xc.alignment = { horizontal: "center", vertical: "middle" };
         } else if (c.kind === "label") {
           xc.font = { bold: true, size: 9.5, color: { argb: "FF0F172A" } };
-          xc.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF1F5F9" } };
-          xc.alignment = { horizontal: "center", vertical: "middle", wrapText: true };
+          xc.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFF1F5F9" },
+          };
+          xc.alignment = {
+            horizontal: "center",
+            vertical: "middle",
+            wrapText: true,
+          };
         } else if (c.kind === "free") {
           xc.font = { italic: true, size: 9, color: { argb: "FF15803D" } };
-          xc.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFF0FDF4" } };
+          xc.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFF0FDF4" },
+          };
           xc.alignment = { horizontal: "center", vertical: "middle" };
         } else if (c.kind === "split") {
           xc.font = { size: 9, color: { argb: "FF1E1B4B" } };
-          xc.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFEEF2FF" } };
-          xc.alignment = { horizontal: "left", vertical: "top", wrapText: true };
+          xc.fill = {
+            type: "pattern",
+            pattern: "solid",
+            fgColor: { argb: "FFEEF2FF" },
+          };
+          xc.alignment = {
+            horizontal: "left",
+            vertical: "top",
+            wrapText: true,
+          };
         } else {
           xc.font = { size: 9, color: { argb: "FF0F172A" } };
           xc.fill = {
@@ -527,7 +662,11 @@ export async function exportSpecialDayExcel(
             pattern: "solid",
             fgColor: { argb: ri % 2 === 0 ? "FFFFFFFF" : "FFF8FAFC" },
           };
-          xc.alignment = { horizontal: "left", vertical: "top", wrapText: true };
+          xc.alignment = {
+            horizontal: "left",
+            vertical: "top",
+            wrapText: true,
+          };
         }
       });
 

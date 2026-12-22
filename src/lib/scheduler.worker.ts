@@ -1,4 +1,8 @@
-import { generateTimetable, type GenerateInput, type GenerateResult } from "./scheduler";
+import {
+  generateTimetable,
+  type GenerateInput,
+  type GenerateResult,
+} from "./scheduler";
 
 self.onmessage = (e: MessageEvent<GenerateInput>) => {
   try {

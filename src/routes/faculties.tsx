@@ -1,24 +1,57 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { AppShell } from "../components/AppShell";
-import { PageHeader, Card, Button, TextField, Select, Modal, IconButton } from "../components/ui-kit";
+import {
+  PageHeader,
+  Card,
+  Button,
+  TextField,
+  Select,
+  Modal,
+  IconButton,
+} from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
+import { useTenant } from "../lib/tenantContext";
 import { defaultAvailability } from "../lib/scheduler";
-import { DAYS, type Faculty, type ShiftType, type FacultyAvailabilityWindow, type Day } from "../lib/types";
+import {
+  DAYS,
+  type Faculty,
+  type FacultyInvite,
+  type FacultyLeaveRequest,
+  type ShiftType,
+  type FacultyAvailabilityWindow,
+  type Day,
+} from "../lib/types";
 import { facultyColor, FACULTY_PALETTE } from "../lib/facultyColors";
 
-function ColorPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+function ColorPicker({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+}) {
   return (
     <div className="flex flex-col gap-1 text-sm">
       <span className="text-slate-600">Timetable colour</span>
       <div className="flex items-center gap-2 flex-wrap">
         {FACULTY_PALETTE.map((c) => (
-          <button key={c} type="button" title={c} onClick={() => onChange(c)}
+          <button
+            key={c}
+            type="button"
+            title={c}
+            onClick={() => onChange(c)}
             className={`h-6 w-6 rounded-full border-2 ${value.toLowerCase() === c ? "border-slate-900" : "border-white"} shadow-sm`}
-            style={{ backgroundColor: c }} />
+            style={{ backgroundColor: c }}
+          />
         ))}
-        <input type="color" value={value} onChange={(e) => onChange(e.target.value)}
-          className="h-8 w-10 rounded border border-slate-300 bg-white" title="Custom colour" />
+        <input
+          type="color"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-8 w-10 rounded border border-slate-300 bg-white"
+          title="Custom colour"
+        />
       </div>
     </div>
   );
@@ -31,6 +64,18 @@ export const Route = createFileRoute("/faculties")({
 
 function FacultiesPage() {
   const { items, add, update, remove } = useCollection<Faculty>("faculties");
+  const invites = useCollection<FacultyInvite>("facultyInvites");
+  const leaveRequests = useCollection<FacultyLeaveRequest>(
+    "facultyLeaveRequests",
+  );
+  const workspace = useTenant();
+  const [inviteEmail, setInviteEmail] = useState("");
+  const [inviteFacultyId, setInviteFacultyId] = useState("");
+  const [createdInviteCode, setCreatedInviteCode] = useState("");
+  const [createdInviteUrl, setCreatedInviteUrl] = useState("");
+  const [inviteShareStatus, setInviteShareStatus] = useState("");
+  const [inviteError, setInviteError] = useState("");
+  const [leaveError, setLeaveError] = useState("");
   const [name, setName] = useState("");
   const [shift, setShift] = useState<ShiftType>("Morning");
   const [maxCredits, setMaxCredits] = useState<number>(20);
@@ -38,41 +83,307 @@ function FacultiesPage() {
   const [color, setColor] = useState<string>(FACULTY_PALETTE[0]);
   const [editing, setEditing] = useState<Faculty | null>(null);
 
+  const reviewLeaveRequest = async (
+    request: FacultyLeaveRequest,
+    status: "approved" | "rejected",
+  ) => {
+    setLeaveError("");
+    try {
+      if (status === "approved") {
+        const faculty = items.find((item) => item.id === request.facultyId);
+        if (!faculty) throw new Error("Linked faculty record was not found.");
+        const approvedLeave = {
+          id: request.id,
+          from: request.from,
+          to: request.to,
+          kind: request.kind,
+          reason: request.reason,
+          status: "Approved" as const,
+        };
+        await update(faculty.id, {
+          leaves: [
+            ...(faculty.leaves || []).filter(
+              (leave) => leave.id !== request.id,
+            ),
+            approvedLeave,
+          ],
+        });
+      }
+      await leaveRequests.update(request.id, {
+        status,
+        reviewedAt: new Date().toISOString(),
+      });
+    } catch (cause) {
+      setLeaveError(
+        cause instanceof Error
+          ? cause.message
+          : "Could not review leave request.",
+      );
+    }
+  };
+
   return (
     <AppShell>
-      <PageHeader title="Faculties" subtitle="Set shift, max credits, and availability. Visiting faculty get priority scheduling." />
+      <PageHeader
+        title="Faculties & Staff Access"
+        subtitle="Manage faculty workload, availability, staff invitations, and leave requests."
+      />
+      <Card className="mb-6 p-5 border-indigo-200">
+        <h2 className="font-semibold">Invite a faculty member</h2>
+        <p className="mb-4 mt-1 text-xs text-slate-500">
+          Create an email-bound, one-time invite code. Share it with the faculty
+          member through a trusted channel; the invited email must match their
+          account.
+        </p>
+        <form
+          className="grid gap-3 md:grid-cols-[1fr_1fr_auto] items-end"
+          onSubmit={async (event) => {
+            event.preventDefault();
+            setInviteError("");
+            setCreatedInviteCode("");
+            setCreatedInviteUrl("");
+            setInviteShareStatus("");
+            if (!inviteEmail.trim() || !inviteFacultyId) {
+              setInviteError("Choose a faculty profile and enter their email.");
+              return;
+            }
+            const code = crypto.randomUUID();
+            try {
+              await invites.add(
+                {
+                  email: inviteEmail.trim().toLowerCase(),
+                  facultyId: inviteFacultyId,
+                  role: "faculty",
+                  status: "pending",
+                  createdAt: new Date().toISOString(),
+                  institutionName: workspace.tenant?.name,
+                  institutionType: workspace.tenant?.institutionType,
+                },
+                code,
+              );
+              setCreatedInviteCode(code);
+              setCreatedInviteUrl(
+                `${window.location.origin}/?invite=${encodeURIComponent(code)}`,
+              );
+              setInviteEmail("");
+              setInviteFacultyId("");
+            } catch (cause) {
+              setInviteError(
+                cause instanceof Error
+                  ? cause.message
+                  : "Could not create the invite.",
+              );
+            }
+          }}
+        >
+          <TextField
+            label="Faculty email"
+            type="email"
+            required
+            value={inviteEmail}
+            onChange={(event) => setInviteEmail(event.target.value)}
+            placeholder="teacher@institution.edu"
+          />
+          <Select
+            label="Link to faculty record"
+            value={inviteFacultyId}
+            onChange={(event) => setInviteFacultyId(event.target.value)}
+            required
+          >
+            <option value="">Choose faculty…</option>
+            {items.map((faculty) => (
+              <option key={faculty.id} value={faculty.id}>
+                {faculty.name}
+              </option>
+            ))}
+          </Select>
+          <Button type="submit" disabled={!items.length}>
+            Create invite
+          </Button>
+        </form>
+        {createdInviteCode && createdInviteUrl && (
+          <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm">
+            <div className="font-medium text-emerald-900">
+              Faculty invite link ready
+            </div>
+            <p className="mt-1 text-xs text-emerald-800">
+              Send this one-time link. Faculty open it on mobile, use the
+              invited email, create their own password and verify the email. The
+              invite code is filled in automatically.
+            </p>
+            <code className="mt-2 block break-all rounded bg-white p-2 text-xs text-slate-700">
+              {createdInviteUrl}
+            </code>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <Button
+                variant="secondary"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(createdInviteUrl);
+                    setInviteShareStatus("Invite link copied.");
+                  } catch {
+                    setInviteShareStatus(
+                      "Copy the link shown above and send it manually.",
+                    );
+                  }
+                }}
+              >
+                Copy invite link
+              </Button>
+              <a
+                href={`https://wa.me/?text=${encodeURIComponent(
+                  `You are invited to ${workspace.tenant?.name || "the college"} faculty portal. Open this link on your phone: ${createdInviteUrl}`,
+                )}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center rounded-md bg-emerald-700 px-3 py-2 text-sm font-medium text-white hover:bg-emerald-800"
+              >
+                Share on WhatsApp
+              </a>
+            </div>
+            {inviteShareStatus && (
+              <p className="mt-2 text-xs text-emerald-900">
+                {inviteShareStatus}
+              </p>
+            )}
+          </div>
+        )}
+        {inviteError && (
+          <p className="mt-3 text-sm text-rose-700">{inviteError}</p>
+        )}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {invites.items.map((invite) => (
+            <span
+              key={invite.id}
+              className="rounded-full bg-slate-100 px-3 py-1 text-xs"
+            >
+              {invite.email} · {invite.status}
+              {invite.status === "pending" && (
+                <button
+                  type="button"
+                  onClick={() => void invites.remove(invite.id)}
+                  className="ml-2 font-semibold text-rose-700"
+                  aria-label={`Revoke invite for ${invite.email}`}
+                >
+                  Revoke
+                </button>
+              )}
+            </span>
+          ))}
+        </div>
+      </Card>
       <Card className="p-5 mb-6">
-        <form className="flex flex-col gap-4" onSubmit={async (e) => {
-          e.preventDefault();
-          if (!name.trim()) return;
-          await add({ 
-            name: name.trim(), 
-            color,
-            shift, 
-            maxCredits: Number(maxCredits),
-            extraAfternoon: shift === "Morning" ? extraAfternoon : false,
-            availability: defaultAvailability(shift), 
-            unavailableDates: [] 
-          });
-          setName("");
-          setShift("Morning");
-          setMaxCredits(20);
-          setExtraAfternoon(false);
-          setColor(FACULTY_PALETTE[0]);
-        }}>
+        <h2 className="font-semibold">Faculty leave requests</h2>
+        <p className="mb-3 mt-1 text-xs text-slate-500">
+          Approvals are recorded on the faculty profile for planning. Review
+          coverage and proxy arrangements separately before publishing changes.
+        </p>
+        {leaveError && (
+          <p className="mb-3 text-sm text-rose-700">{leaveError}</p>
+        )}
+        <div className="space-y-2">
+          {leaveRequests.items.map((request) => {
+            const faculty = items.find((item) => item.id === request.facultyId);
+            return (
+              <div
+                key={request.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"
+              >
+                <div className="text-sm">
+                  <b>{faculty?.name || "Unknown faculty"}</b>
+                  <div className="text-xs text-slate-500">
+                    {request.from}–{request.to} · {request.kind}
+                    {request.reason ? ` · ${request.reason}` : ""}
+                  </div>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs capitalize">{request.status}</span>
+                  {request.status === "pending" && (
+                    <>
+                      <Button
+                        variant="secondary"
+                        onClick={() =>
+                          void reviewLeaveRequest(request, "rejected")
+                        }
+                      >
+                        Reject
+                      </Button>
+                      <Button
+                        onClick={() =>
+                          void reviewLeaveRequest(request, "approved")
+                        }
+                      >
+                        Approve
+                      </Button>
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {!leaveRequests.items.length && (
+            <p className="py-4 text-center text-sm text-slate-400">
+              No leave requests yet.
+            </p>
+          )}
+        </div>
+      </Card>
+      <Card className="p-5 mb-6">
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={async (e) => {
+            e.preventDefault();
+            if (!name.trim()) return;
+            await add({
+              name: name.trim(),
+              color,
+              shift,
+              maxCredits: Number(maxCredits),
+              extraAfternoon: shift === "Morning" ? extraAfternoon : false,
+              availability: defaultAvailability(shift),
+              unavailableDates: [],
+            });
+            setName("");
+            setShift("Morning");
+            setMaxCredits(20);
+            setExtraAfternoon(false);
+            setColor(FACULTY_PALETTE[0]);
+          }}
+        >
           <div className="flex gap-3 items-end flex-wrap">
-            <TextField label="Faculty name" value={name} onChange={(e) => setName(e.target.value)} placeholder="Prof. Sharma" />
-            <Select label="Shift" value={shift} onChange={(e) => setShift(e.target.value as ShiftType)}>
-              <option>Morning</option><option>Afternoon</option><option>Visiting</option>
+            <TextField
+              label="Faculty name"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              placeholder="Prof. Sharma"
+            />
+            <Select
+              label="Shift"
+              value={shift}
+              onChange={(e) => setShift(e.target.value as ShiftType)}
+            >
+              <option>Morning</option>
+              <option>Afternoon</option>
+              <option>Visiting</option>
             </Select>
-            <TextField label="Max Credits" type="number" value={maxCredits.toString()} onChange={(e) => setMaxCredits(Number(e.target.value))} />
+            <TextField
+              label="Max Credits"
+              type="number"
+              value={maxCredits.toString()}
+              onChange={(e) => setMaxCredits(Number(e.target.value))}
+            />
             <ColorPicker value={color} onChange={setColor} />
             <Button type="submit">Add Faculty</Button>
           </div>
-          
+
           {shift === "Morning" && (
             <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
-              <input type="checkbox" checked={extraAfternoon} onChange={(e) => setExtraAfternoon(e.target.checked)} className="h-4 w-4" />
+              <input
+                type="checkbox"
+                checked={extraAfternoon}
+                onChange={(e) => setExtraAfternoon(e.target.checked)}
+                className="h-4 w-4"
+              />
               Can take extra lectures in Afternoon?
             </label>
           )}
@@ -81,25 +392,48 @@ function FacultiesPage() {
 
       <div className="space-y-4">
         {items.map((f) => (
-          <FacultyCard key={f.id} faculty={f}
+          <FacultyCard
+            key={f.id}
+            faculty={f}
             onEdit={() => setEditing(f)}
             onUpdate={(p) => update(f.id, p)}
-            onDelete={() => { if (confirm(`Delete faculty "${f.name}"?`)) remove(f.id); }} />
+            onDelete={() => {
+              if (confirm(`Delete faculty "${f.name}"?`)) remove(f.id);
+            }}
+          />
         ))}
-        {!items.length && <div className="text-center text-slate-400 py-10">No faculties yet.</div>}
+        {!items.length && (
+          <div className="text-center text-slate-400 py-10">
+            No faculties yet.
+          </div>
+        )}
       </div>
 
       {editing && (
-        <EditFacultyModal key={editing.id} faculty={editing}
+        <EditFacultyModal
+          key={editing.id}
+          faculty={editing}
           onClose={() => setEditing(null)}
-          onSave={async (patch) => { await update(editing.id, patch); setEditing(null); }} />
+          onSave={async (patch) => {
+            await update(editing.id, patch);
+            setEditing(null);
+          }}
+        />
       )}
     </AppShell>
   );
 }
 
-function FacultyCard({ faculty, onUpdate, onDelete, onEdit }: {
-  faculty: Faculty; onUpdate: (p: Partial<Faculty>) => void; onDelete: () => void; onEdit: () => void;
+function FacultyCard({
+  faculty,
+  onUpdate,
+  onDelete,
+  onEdit,
+}: {
+  faculty: Faculty;
+  onUpdate: (p: Partial<Faculty>) => void;
+  onDelete: () => void;
+  onEdit: () => void;
 }) {
   const [day, setDay] = useState<Day>("Tue");
   const [start, setStart] = useState("10:00");
@@ -110,7 +444,9 @@ function FacultyCard({ faculty, onUpdate, onDelete, onEdit }: {
     onUpdate({ availability: [...faculty.availability, w] });
   };
   const removeWindow = (i: number) => {
-    onUpdate({ availability: faculty.availability.filter((_, idx) => idx !== i) });
+    onUpdate({
+      availability: faculty.availability.filter((_, idx) => idx !== i),
+    });
   };
 
   return (
@@ -118,18 +454,27 @@ function FacultyCard({ faculty, onUpdate, onDelete, onEdit }: {
       <div className="flex justify-between items-start mb-3">
         <div>
           <div className="font-semibold text-lg flex items-center gap-2">
-            <span className="h-4 w-4 rounded-full border border-slate-300" style={{ backgroundColor: facultyColor(faculty) }} />
+            <span
+              className="h-4 w-4 rounded-full border border-slate-300"
+              style={{ backgroundColor: facultyColor(faculty) }}
+            />
             {faculty.name}
           </div>
           <div className="text-xs text-slate-500 mt-1">
-            Shift: <b className="text-slate-700">{faculty.shift}</b> 
-            • Morning Credits: <b className="text-slate-700">{faculty.maxCredits ?? "—"}</b>
-            • Afternoon Credits: <b className="text-slate-700">{faculty.afternoonCredits ?? "0"}</b>
+            Shift: <b className="text-slate-700">{faculty.shift}</b>• Morning
+            Credits:{" "}
+            <b className="text-slate-700">{faculty.maxCredits ?? "—"}</b>•
+            Afternoon Credits:{" "}
+            <b className="text-slate-700">{faculty.afternoonCredits ?? "0"}</b>
           </div>
         </div>
         <div className="flex gap-1">
-          <IconButton title="Edit details" onClick={onEdit}>✎</IconButton>
-          <IconButton variant="danger" title="Delete" onClick={onDelete}>🗑</IconButton>
+          <IconButton title="Edit details" onClick={onEdit}>
+            ✎
+          </IconButton>
+          <IconButton variant="danger" title="Delete" onClick={onDelete}>
+            🗑
+          </IconButton>
         </div>
       </div>
 
@@ -137,73 +482,151 @@ function FacultyCard({ faculty, onUpdate, onDelete, onEdit }: {
         <div className="text-xs text-slate-500 mb-2">Availability windows</div>
         <div className="flex flex-wrap gap-2">
           {faculty.availability.map((w, i) => (
-            <span key={i} className="px-2 py-1 bg-slate-100 rounded text-xs flex items-center gap-2">
+            <span
+              key={i}
+              className="px-2 py-1 bg-slate-100 rounded text-xs flex items-center gap-2"
+            >
               {w.day} {w.start}–{w.end}
-              <button onClick={() => removeWindow(i)} className="text-red-600 hover:text-red-800">×</button>
+              <button
+                onClick={() => removeWindow(i)}
+                className="text-red-600 hover:text-red-800"
+              >
+                ×
+              </button>
             </span>
           ))}
-          {!faculty.availability.length && <span className="text-xs text-slate-400">None — add below.</span>}
+          {!faculty.availability.length && (
+            <span className="text-xs text-slate-400">None — add below.</span>
+          )}
         </div>
       </div>
 
       <div className="flex gap-2 items-end">
-        <Select label="Day" value={day} onChange={(e) => setDay(e.target.value as Day)}>
-          {DAYS.map((d) => <option key={d}>{d}</option>)}
+        <Select
+          label="Day"
+          value={day}
+          onChange={(e) => setDay(e.target.value as Day)}
+        >
+          {DAYS.map((d) => (
+            <option key={d}>{d}</option>
+          ))}
         </Select>
-        <TextField label="Start" type="time" value={start} onChange={(e) => setStart(e.target.value)} />
-        <TextField label="End" type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
-        <Button variant="secondary" onClick={addWindow}>Add window</Button>
+        <TextField
+          label="Start"
+          type="time"
+          value={start}
+          onChange={(e) => setStart(e.target.value)}
+        />
+        <TextField
+          label="End"
+          type="time"
+          value={end}
+          onChange={(e) => setEnd(e.target.value)}
+        />
+        <Button variant="secondary" onClick={addWindow}>
+          Add window
+        </Button>
       </div>
     </Card>
   );
 }
 
-function EditFacultyModal({ faculty, onClose, onSave }: {
-  faculty: Faculty; onClose: () => void; onSave: (p: Partial<Faculty>) => Promise<void>;
+function EditFacultyModal({
+  faculty,
+  onClose,
+  onSave,
+}: {
+  faculty: Faculty;
+  onClose: () => void;
+  onSave: (p: Partial<Faculty>) => Promise<void>;
 }) {
   const [name, setName] = useState(faculty.name);
   const [shift, setShift] = useState<ShiftType>(faculty.shift);
-  const [maxCredits, setMaxCredits] = useState<number>(faculty.maxCredits || 20);
-  
+  const [maxCredits, setMaxCredits] = useState<number>(
+    faculty.maxCredits || 20,
+  );
+
   // 1. આ નવી લાઈન ઉમેરો
-  const [afternoonCredits, setAfternoonCredits] = useState<number>(faculty.afternoonCredits || 0);
-  
-  const [extraAfternoon, setExtraAfternoon] = useState<boolean>(faculty.extraAfternoon || false);
+  const [afternoonCredits, setAfternoonCredits] = useState<number>(
+    faculty.afternoonCredits || 0,
+  );
+
+  const [extraAfternoon, setExtraAfternoon] = useState<boolean>(
+    faculty.extraAfternoon || false,
+  );
   const [color, setColor] = useState<string>(facultyColor(faculty));
   const [resetAvail, setResetAvail] = useState(false);
 
   return (
-    <Modal open onClose={onClose} title={`Edit: ${faculty.name}`}
-      footer={<>
-        <Button variant="secondary" onClick={onClose}>Cancel</Button>
-        <Button onClick={() => {
-          const patch: Partial<Faculty> = { 
-            name: name.trim() || faculty.name, 
-            color,
-            shift,
-            maxCredits: Number(maxCredits),
-            // 2. અહીં afternoonCredits ને પ్యాచ్ માં ઉમેરો
-            afternoonCredits: Number(afternoonCredits),
-            extraAfternoon: shift === "Morning" ? extraAfternoon : false
-          };
-          if (resetAvail || shift !== faculty.shift) patch.availability = defaultAvailability(shift);
-          onSave(patch);
-        }}>Save</Button>
-      </>}>
+    <Modal
+      open
+      onClose={onClose}
+      title={`Edit: ${faculty.name}`}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button
+            onClick={() => {
+              const patch: Partial<Faculty> = {
+                name: name.trim() || faculty.name,
+                color,
+                shift,
+                maxCredits: Number(maxCredits),
+                // 2. અહીં afternoonCredits ને પ్యాచ్ માં ઉમેરો
+                afternoonCredits: Number(afternoonCredits),
+                extraAfternoon: shift === "Morning" ? extraAfternoon : false,
+              };
+              if (resetAvail || shift !== faculty.shift)
+                patch.availability = defaultAvailability(shift);
+              onSave(patch);
+            }}
+          >
+            Save
+          </Button>
+        </>
+      }
+    >
       <div className="flex flex-col gap-3">
-        <TextField label="Faculty name" value={name} onChange={(e) => setName(e.target.value)} />
-        <Select label="Shift" value={shift} onChange={(e) => setShift(e.target.value as ShiftType)}>
-          <option>Morning</option><option>Afternoon</option><option>Visiting</option>
+        <TextField
+          label="Faculty name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+        />
+        <Select
+          label="Shift"
+          value={shift}
+          onChange={(e) => setShift(e.target.value as ShiftType)}
+        >
+          <option>Morning</option>
+          <option>Afternoon</option>
+          <option>Visiting</option>
         </Select>
         <ColorPicker value={color} onChange={setColor} />
-        <TextField label="Morning Max Credits" type="number" value={maxCredits.toString()} onChange={(e) => setMaxCredits(Number(e.target.value))} />
-        
+        <TextField
+          label="Morning Max Credits"
+          type="number"
+          value={maxCredits.toString()}
+          onChange={(e) => setMaxCredits(Number(e.target.value))}
+        />
+
         {/* 3. આ ફિલ્ડ ઉમેરો */}
-        <TextField label="Afternoon Max Credits" type="number" value={afternoonCredits.toString()} onChange={(e) => setAfternoonCredits(Number(e.target.value))} />
-        
+        <TextField
+          label="Afternoon Max Credits"
+          type="number"
+          value={afternoonCredits.toString()}
+          onChange={(e) => setAfternoonCredits(Number(e.target.value))}
+        />
+
         {shift === "Morning" && (
           <label className="flex items-center gap-2 text-sm font-medium text-slate-700 border p-2 rounded bg-slate-50">
-            <input type="checkbox" checked={extraAfternoon} onChange={(e) => setExtraAfternoon(e.target.checked)} className="h-4 w-4" />
+            <input
+              type="checkbox"
+              checked={extraAfternoon}
+              onChange={(e) => setExtraAfternoon(e.target.checked)}
+              className="h-4 w-4"
+            />
             Can take extra lectures in Afternoon?
           </label>
         )}

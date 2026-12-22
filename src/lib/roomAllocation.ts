@@ -1,6 +1,20 @@
-import type { Batch, Day, Room, SchedulingOptions, Subject, TimetableEntry } from "./types";
+import type {
+  Batch,
+  Day,
+  Room,
+  SchedulingOptions,
+  LabReservationRule,
+  Subject,
+  TimetableEntry,
+} from "./types";
 import { toMin } from "./timeUtils";
-import { isRoomEligible, isExtraRoom, lab3Exists, orderRooms, roomAvailableAt } from "./roomRules";
+import {
+  hasReservedLab,
+  isRoomEligible,
+  isExtraRoom,
+  orderRooms,
+  roomAvailableAt,
+} from "./roomRules";
 
 export function applyRoomAllocation(
   entries: TimetableEntry[],
@@ -8,11 +22,13 @@ export function applyRoomAllocation(
   batches: Batch[],
   options: SchedulingOptions,
   subjects: Subject[] = [],
+  labReservationRules?: LabReservationRule[],
 ): TimetableEntry[] {
   const roomById = new Map(rooms.map((r) => [r.id, r]));
   const subjectById = new Map(subjects.map((s) => [s.id, s]));
   const batchById = new Map(batches.map((b) => [b.id, b]));
-  const lab3 = lab3Exists(rooms);
+  const rules = labReservationRules;
+  const reservedLabExists = hasReservedLab(rooms, rules);
 
   const norm = (s?: string) => (s || "").trim().toLowerCase();
   const divisionOf = (batchId: string, name?: string) => {
@@ -22,14 +38,23 @@ export function applyRoomAllocation(
     return divs.find((d) => norm(d.name) === norm(name));
   };
 
-  interface BusySpan { start: number; end: number; roomId: string }
+  interface BusySpan {
+    start: number;
+    end: number;
+    roomId: string;
+  }
   const busyByDay = new Map<string, BusySpan[]>();
 
-  const spanOf = (e: TimetableEntry) => ({ start: toMin(e.start), end: toMin(e.end) });
+  const spanOf = (e: TimetableEntry) => ({
+    start: toMin(e.start),
+    end: toMin(e.end),
+  });
   const isFree = (day: string, start: number, end: number, roomId: string) => {
     const list = busyByDay.get(day);
     if (!list) return true;
-    return !list.some((b) => b.roomId === roomId && b.start < end && start < b.end);
+    return !list.some(
+      (b) => b.roomId === roomId && b.start < end && start < b.end,
+    );
   };
   const take = (day: string, start: number, end: number, roomId: string) => {
     const list = busyByDay.get(day) || [];
@@ -40,7 +65,14 @@ export function applyRoomAllocation(
   const eligibleFor = (e: TimetableEntry, asLab: boolean) => {
     const subject: Subject =
       subjectById.get(e.subjectId) ||
-      ({ id: e.subjectId, name: "", batchId: e.batchId, theoryCredits: 0, practicalCredits: 0, facultyIds: [] } as Subject);
+      ({
+        id: e.subjectId,
+        name: "",
+        batchId: e.batchId,
+        theoryCredits: 0,
+        practicalCredits: 0,
+        facultyIds: [],
+      } as Subject);
     const batch = batchById.get(e.batchId);
     const division = divisionOf(e.batchId, e.divisionName);
     const slot = spanOf(e);
@@ -54,7 +86,9 @@ export function applyRoomAllocation(
         isLab: asLab,
         day: e.day as Day,
         slot,
-        lab3Exists: lab3,
+        lab3Exists: reservedLabExists,
+        labReservationRules: rules,
+        minimumCapacity: division?.studentCount,
       }),
     );
   };
@@ -71,14 +105,23 @@ export function applyRoomAllocation(
     const { start, end } = spanOf(e);
     const current = roomById.get(e.roomId);
     const eligibleLabs = eligibleFor(e, true);
-    if (current && eligibleLabs.some((r) => r.id === current.id) && isFree(e.day, start, end, current.id)) {
+    if (
+      current &&
+      eligibleLabs.some((r) => r.id === current.id) &&
+      isFree(e.day, start, end, current.id)
+    ) {
       take(e.day, start, end, current.id);
       out[idx] = { ...e, conflict: undefined };
       return;
     }
-    const fix = orderRooms(eligibleLabs).find((r) => isFree(e.day, start, end, r.id));
+    const fix = orderRooms(eligibleLabs).find((r) =>
+      isFree(e.day, start, end, r.id),
+    );
     if (!fix) {
-      out[idx] = { ...e, conflict: "No eligible laboratory is free for this practical" };
+      out[idx] = {
+        ...e,
+        conflict: "No eligible laboratory is free for this practical",
+      };
       return;
     }
     take(e.day, start, end, fix.id);
@@ -94,7 +137,8 @@ export function applyRoomAllocation(
   };
 
   theoryIndices.sort((ia, ib) => {
-    const a = entries[ia], b = entries[ib];
+    const a = entries[ia],
+      b = entries[ib];
     const pDiff = priorityOf(a) - priorityOf(b);
     if (pDiff !== 0) return pDiff;
     const gDiff = (a.subGroup ? 1 : 0) - (b.subGroup ? 1 : 0);
@@ -114,6 +158,9 @@ export function applyRoomAllocation(
     if (
       prefRoom &&
       prefRoom.type === "Lecture Room" &&
+      (div?.studentCount === undefined ||
+        (prefRoom.capacity !== undefined &&
+          prefRoom.capacity >= div.studentCount)) &&
       roomAvailableAt(prefRoom, e.day as Day, { start, end }) &&
       isFree(e.day, start, end, prefRoom.id)
     ) {
@@ -141,9 +188,14 @@ export function applyRoomAllocation(
 
     // If both parallel groups of a split division have theory in the same slot,
     // allow the 2nd group to overflow into a free room instead of double-booking.
-    const isSplitOverflow = !!e.subGroup && !!preferred && !isFree(e.day, start, end, preferred);
+    const isSplitOverflow =
+      !!e.subGroup && !!preferred && !isFree(e.day, start, end, preferred);
     if (required && !isSplitOverflow) {
-      out[idx] = { ...e, preferredRoomId: preferred, conflict: "Required classroom is occupied for this period" };
+      out[idx] = {
+        ...e,
+        preferredRoomId: preferred,
+        conflict: "Required classroom is occupied for this period",
+      };
       continue;
     }
 
@@ -155,9 +207,15 @@ export function applyRoomAllocation(
     // so two classes are never double-booked in the same room.
     if (!freeRoom) {
       const openLectureRooms = rooms.filter(
-        (r) => r.type === "Lecture Room" && roomAvailableAt(r, e.day as Day, { start, end }),
+        (r) =>
+          r.type === "Lecture Room" &&
+          roomAvailableAt(r, e.day as Day, { start, end }) &&
+          (div?.studentCount === undefined ||
+            (r.capacity !== undefined && r.capacity >= div.studentCount)),
       );
-      freeRoom = orderRooms(openLectureRooms, preferred).find((r) => isFree(e.day, start, end, r.id));
+      freeRoom = orderRooms(openLectureRooms, preferred).find((r) =>
+        isFree(e.day, start, end, r.id),
+      );
     }
 
     if (freeRoom) {
@@ -166,14 +224,17 @@ export function applyRoomAllocation(
         ...e,
         roomId: freeRoom.id,
         preferredRoomId: preferred,
-        temporaryRoom: (!!preferred && freeRoom.id !== preferred) || isExtraRoom(freeRoom),
+        temporaryRoom:
+          (!!preferred && freeRoom.id !== preferred) || isExtraRoom(freeRoom),
         conflict: undefined,
       };
       continue;
     }
 
     if (options.theoryInEmptyLabs) {
-      const freeLab = orderRooms(eligibleFor(e, true)).find((r) => isFree(e.day, start, end, r.id));
+      const freeLab = orderRooms(eligibleFor(e, true)).find((r) =>
+        isFree(e.day, start, end, r.id),
+      );
       if (freeLab) {
         take(e.day, start, end, freeLab.id);
         out[idx] = {
@@ -187,7 +248,11 @@ export function applyRoomAllocation(
       }
     }
 
-    out[idx] = { ...e, preferredRoomId: preferred, conflict: "No eligible classroom is free for this lecture" };
+    out[idx] = {
+      ...e,
+      preferredRoomId: preferred,
+      conflict: "No eligible classroom is free for this lecture",
+    };
   }
 
   return out;

@@ -1,14 +1,25 @@
-import { generateTimetable, type GenerateInput, type GenerateResult } from "./scheduler";
+import {
+  generateTimetable,
+  type GenerateInput,
+  type GenerateResult,
+} from "./scheduler";
 
-export function generateTimetableAsync(input: GenerateInput): Promise<GenerateResult> {
+export function generateTimetableAsync(
+  input: GenerateInput,
+): Promise<GenerateResult> {
   return new Promise((resolve, reject) => {
     try {
-      const worker = new Worker(new URL("./scheduler.worker.ts", import.meta.url), {
-        type: "module",
-      });
+      const worker = new Worker(
+        new URL("./scheduler.worker.ts", import.meta.url),
+        {
+          type: "module",
+        },
+      );
 
       worker.onmessage = (
-        e: MessageEvent<{ ok: true; result: GenerateResult } | { ok: false; error: string }>,
+        e: MessageEvent<
+          { ok: true; result: GenerateResult } | { ok: false; error: string }
+        >,
       ) => {
         worker.terminate();
         if (e.data.ok) resolve(e.data.result);

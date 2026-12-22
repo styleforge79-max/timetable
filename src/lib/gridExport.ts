@@ -1,4 +1,11 @@
-import type { Batch, Day, Faculty, Room, Subject, TimetableEntry } from "./types";
+import type {
+  Batch,
+  Day,
+  Faculty,
+  Room,
+  Subject,
+  TimetableEntry,
+} from "./types";
 import type { SlotDef } from "./scheduler";
 import { toHM, toMin } from "./timeUtils";
 import { facultyColor, shade, tint } from "./facultyColors";
@@ -60,9 +67,7 @@ export function buildGridView(
   const r = map(src.rooms);
   const b = map(src.batches);
 
-  const list = src.entries.filter((e) =>
-    opts.filter ? opts.filter(e) : true,
-  );
+  const list = src.entries.filter((e) => (opts.filter ? opts.filter(e) : true));
 
   const rs = src.recess?.start ? toMin(src.recess.start) : -1;
   const re = src.recess?.end ? toMin(src.recess.end) : -1;
@@ -73,10 +78,7 @@ export function buildGridView(
   for (const slot of src.slots) {
     times.push(`${toHM(slot.start)}–${toHM(slot.end)}`);
 
-    const recess =
-      rs >= 0 &&
-      re >= 0 &&
-      !(slot.end <= rs || slot.start >= re);
+    const recess = rs >= 0 && re >= 0 && !(slot.end <= rs || slot.start >= re);
 
     rows.push(
       src.days.map((day) => {
@@ -99,19 +101,11 @@ export function buildGridView(
             const fac = f.get(e.facultyId);
 
             const lines = [
-              `${s.get(e.subjectId)?.name || "—"}${
-                e.isLab ? " (Lab)" : ""
-              }`,
+              `${s.get(e.subjectId)?.name || "—"}${e.isLab ? " (Lab)" : ""}`,
 
-              ...(opts.hideFaculty
-                ? []
-                : [fac?.name || "—"]),
+              ...(opts.hideFaculty ? [] : [fac?.name || "—"]),
 
-              [
-                b.get(e.batchId)?.name,
-                e.divisionName,
-                e.subGroup,
-              ]
+              [b.get(e.batchId)?.name, e.divisionName, e.subGroup]
                 .filter(Boolean)
                 .join(" • "),
 
@@ -119,9 +113,7 @@ export function buildGridView(
                 ? []
                 : [
                     `${r.get(e.roomId)?.name || "—"}${
-                      e.temporaryRoom
-                        ? "  [Temporary Room]"
-                        : ""
+                      e.temporaryRoom ? "  [Temporary Room]" : ""
                     }`,
                   ]),
             ].filter(Boolean);
@@ -147,8 +139,7 @@ export function buildGridView(
   };
 }
 
-const yieldToUI = () =>
-  new Promise<void>((resolve) => setTimeout(resolve, 0));
+const yieldToUI = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
  * Renders grid views to a landscape PDF.
@@ -178,9 +169,7 @@ export async function exportGridViewsToPdf(
 
   const pageW = doc.internal.pageSize.getWidth();
 
-  const rgb = (
-    hex: string,
-  ): [number, number, number] => {
+  const rgb = (hex: string): [number, number, number] => {
     const h = hex.replace("#", "");
 
     return [
@@ -199,23 +188,16 @@ export async function exportGridViewsToPdf(
 
     doc.setFontSize(15);
 
-    doc.text(
-      meta.collegeName || "College Timetable",
-      pageW / 2,
-      13,
-      {
-        align: "center",
-      },
-    );
+    doc.text(meta.collegeName || "College Timetable", pageW / 2, 13, {
+      align: "center",
+    });
 
     doc.setFontSize(9);
 
     doc.text(
       [
         meta.timetableName,
-        meta.academicYear
-          ? `Academic Year: ${meta.academicYear}`
-          : "",
+        meta.academicYear ? `Academic Year: ${meta.academicYear}` : "",
       ]
         .filter(Boolean)
         .join("  |  "),
@@ -228,26 +210,16 @@ export async function exportGridViewsToPdf(
 
     doc.setFontSize(12);
 
-    doc.text(
-      view.title,
-      pageW / 2,
-      25,
-      {
-        align: "center",
-      },
-    );
+    doc.text(view.title, pageW / 2, 25, {
+      align: "center",
+    });
 
     if (view.subtitle) {
       doc.setFontSize(9);
 
-      doc.text(
-        view.subtitle,
-        pageW / 2,
-        30,
-        {
-          align: "center",
-        },
-      );
+      doc.text(view.subtitle, pageW / 2, 30, {
+        align: "center",
+      });
     }
 
     const fills = new Map<
@@ -287,15 +259,10 @@ export async function exportGridViewsToPdf(
           text: rgb(shade(first, 0.5)),
         });
 
-        return cell.blocks
-          .map((bl) => bl.lines.join("\n"))
-          .join("\n──────\n");
+        return cell.blocks.map((bl) => bl.lines.join("\n")).join("\n──────\n");
       });
 
-      return [
-        view.times[ri],
-        ...cells,
-      ];
+      return [view.times[ri], ...cells];
     });
 
     autoTable(doc, {
@@ -340,16 +307,11 @@ export async function exportGridViewsToPdf(
       },
 
       didParseCell: (data) => {
-        if (
-          data.section !== "body" ||
-          data.column.index === 0
-        ) {
+        if (data.section !== "body" || data.column.index === 0) {
           return;
         }
 
-        const style = fills.get(
-          `${data.row.index}:${data.column.index}`,
-        );
+        const style = fills.get(`${data.row.index}:${data.column.index}`);
 
         if (style) {
           data.cell.styles.fillColor = style.fill;
@@ -359,10 +321,7 @@ export async function exportGridViewsToPdf(
     });
 
     onProgress?.(
-      10 +
-        Math.round(
-          ((v + 1) / views.length) * 80,
-        ),
+      10 + Math.round(((v + 1) / views.length) * 80),
       `Rendering ${view.title}…`,
     );
 
@@ -395,10 +354,7 @@ export async function exportGridViewsToPdf(
   onProgress?.(100, "Done");
 }
 
-const argb = (hex: string) =>
-  `FF${hex
-    .replace("#", "")
-    .toUpperCase()}`;
+const argb = (hex: string) => `FF${hex.replace("#", "").toUpperCase()}`;
 
 /**
  * Excel worksheet names have strict rules:
@@ -439,12 +395,9 @@ function createUniqueWorksheetName(
     const suffix = ` (${counter})`;
 
     // Keep total length <= 31.
-    const available =
-      MAX_LENGTH - suffix.length;
+    const available = MAX_LENGTH - suffix.length;
 
-    candidate =
-      base.slice(0, Math.max(1, available)) +
-      suffix;
+    candidate = base.slice(0, Math.max(1, available)) + suffix;
   }
 
   usedNames.add(candidate);
@@ -507,8 +460,7 @@ export async function exportGridViewsToExcel(
       // Keep total length <= 31
       const maxBaseLength = 31 - suffix.length;
 
-      const candidate =
-        base.slice(0, maxBaseLength).trimEnd() + suffix;
+      const candidate = base.slice(0, maxBaseLength).trimEnd() + suffix;
 
       if (!usedNames.has(candidate)) {
         usedNames.add(candidate);
@@ -579,9 +531,7 @@ export async function exportGridViewsToExcel(
       {
         text: [
           meta.timetableName,
-          meta.academicYear
-            ? `Academic Year: ${meta.academicYear}`
-            : "",
+          meta.academicYear ? `Academic Year: ${meta.academicYear}` : "",
         ]
           .filter(Boolean)
           .join("  |  "),
@@ -756,10 +706,7 @@ export async function exportGridViewsToExcel(
             },
           };
 
-          maxLines = Math.max(
-            maxLines,
-            text.split("\n").length,
-          );
+          maxLines = Math.max(maxLines, text.split("\n").length);
         } else if (view.freeLabel) {
           xc.value = view.freeLabel;
 
@@ -834,8 +781,7 @@ export async function exportGridViewsToExcel(
     // PRINT AREA
     // ---------------------------------------------------------
 
-    ws.pageSetup.printArea =
-      `A1:${last}${5 + view.rows.length}`;
+    ws.pageSetup.printArea = `A1:${last}${5 + view.rows.length}`;
   }
 
   // ---------------------------------------------------------
@@ -844,13 +790,9 @@ export async function exportGridViewsToExcel(
 
   const buffer = await wb.xlsx.writeBuffer();
 
-  const blob = new Blob(
-    [buffer],
-    {
-      type:
-        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-    },
-  );
+  const blob = new Blob([buffer], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
 
   const url = URL.createObjectURL(blob);
 

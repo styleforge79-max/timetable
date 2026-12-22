@@ -18,7 +18,11 @@ export interface ProxyNoticeOptions {
   filename: string;
 }
 
-function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+): string[] {
   const words = (text || "—").split(/\s+/);
   const lines: string[] = [];
   let line = "";
@@ -60,7 +64,11 @@ export function downloadProxyNoticeImage(opts: ProxyNoticeOptions) {
 
   const measured = rows.map((r) => {
     mctx.font = "600 14px system-ui, -apple-system, sans-serif";
-    const timeLines = wrapLines(mctx, dayLabel ? r.time : `${r.day} ${r.time}`, cols[0].w - 16);
+    const timeLines = wrapLines(
+      mctx,
+      dayLabel ? r.time : `${r.day} ${r.time}`,
+      cols[0].w - 16,
+    );
     const clsLines = wrapLines(mctx, r.classLabel, cols[1].w - 16);
     mctx.font = "500 14px system-ui, -apple-system, sans-serif";
     const subLines = wrapLines(mctx, r.subject, cols[2].w - 16);
@@ -71,7 +79,11 @@ export function downloadProxyNoticeImage(opts: ProxyNoticeOptions) {
       cols[3].w - 16,
     );
     mctx.font = "400 12px system-ui, -apple-system, sans-serif";
-    const origLines = wrapLines(mctx, `Orig: ${r.originalFaculty}`, cols[3].w - 16);
+    const origLines = wrapLines(
+      mctx,
+      `Orig: ${r.originalFaculty}`,
+      cols[3].w - 16,
+    );
     mctx.font = "700 14px system-ui, -apple-system, sans-serif";
     const roomLines = wrapLines(mctx, r.room, cols[4].w - 16);
 
@@ -202,7 +214,9 @@ export function downloadProxyNoticeImage(opts: ProxyNoticeOptions) {
           ? "#4338ca"
           : "#047857";
     ctx.font = "700 14px system-ui, -apple-system, sans-serif";
-    m.proxyLines.forEach((l, li) => ctx.fillText(l, colX + 10, ty + li * lineH));
+    m.proxyLines.forEach((l, li) =>
+      ctx.fillText(l, colX + 10, ty + li * lineH),
+    );
 
     ctx.fillStyle = "#64748b";
     ctx.font = "400 12px system-ui, -apple-system, sans-serif";

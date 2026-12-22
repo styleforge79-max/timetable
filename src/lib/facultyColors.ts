@@ -9,9 +9,18 @@ import type { CSSProperties } from "react";
  */
 
 export const FACULTY_PALETTE = [
-  "#6366f1", "#10b981", "#f59e0b", "#f43f5e", "#0ea5e9",
-  "#8b5cf6", "#14b8a6", "#f97316", "#84cc16", "#ec4899",
-  "#0891b2", "#a855f7",
+  "#6366f1",
+  "#10b981",
+  "#f59e0b",
+  "#f43f5e",
+  "#0ea5e9",
+  "#8b5cf6",
+  "#14b8a6",
+  "#f97316",
+  "#84cc16",
+  "#ec4899",
+  "#0891b2",
+  "#a855f7",
 ];
 
 export const DEFAULT_FACULTY_COLOR = "#6366f1";
@@ -23,7 +32,10 @@ function hashCode(str: string) {
 }
 
 /** Resolves the colour for a faculty (manual choice wins, else stable default). */
-export function facultyColor(fac?: { id?: string; color?: string } | null, fallbackId = ""): string {
+export function facultyColor(
+  fac?: { id?: string; color?: string } | null,
+  fallbackId = "",
+): string {
   if (fac?.color && /^#[0-9a-fA-F]{6}$/.test(fac.color)) return fac.color;
   const key = fac?.id || fallbackId;
   if (!key) return DEFAULT_FACULTY_COLOR;
@@ -32,7 +44,11 @@ export function facultyColor(fac?: { id?: string; color?: string } | null, fallb
 
 export function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace("#", "");
-  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+  return [
+    parseInt(h.slice(0, 2), 16),
+    parseInt(h.slice(2, 4), 16),
+    parseInt(h.slice(4, 6), 16),
+  ];
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)));
@@ -42,7 +58,11 @@ const toHex = (rgb: [number, number, number]) =>
 /** Mixes the colour towards white. amount 0 = original, 1 = white. */
 export function tint(hex: string, amount: number): string {
   const [r, g, b] = hexToRgb(hex);
-  return toHex([r + (255 - r) * amount, g + (255 - g) * amount, b + (255 - b) * amount]);
+  return toHex([
+    r + (255 - r) * amount,
+    g + (255 - g) * amount,
+    b + (255 - b) * amount,
+  ]);
 }
 
 /** Mixes the colour towards black. */

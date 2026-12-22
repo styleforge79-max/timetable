@@ -1,11 +1,28 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useCallback, useMemo, useState } from "react";
 import { AppShell } from "../components/AppShell";
-import { PageHeader, Card, Button, TextField, Select, Modal } from "../components/ui-kit";
+import {
+  PageHeader,
+  Card,
+  Button,
+  TextField,
+  Select,
+  Modal,
+} from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
 import { useSingleDoc } from "../lib/useSingleDoc";
 import type {
-  Batch, CustomSlot, Day, Faculty, Room, SavedTimetable, Settings, ShiftSlotType, Subject, TimetableEntry, TimingMode,
+  Batch,
+  CustomSlot,
+  Day,
+  Faculty,
+  Room,
+  SavedTimetable,
+  Settings,
+  ShiftSlotType,
+  Subject,
+  TimetableEntry,
+  TimingMode,
 } from "../lib/types";
 import { DEFAULT_SETTINGS } from "../lib/types";
 import {
@@ -39,9 +56,20 @@ export const Route = createFileRoute("/special-day")({
   head: () => ({
     meta: [
       { title: "Special Day Timetable — College Timetable" },
-      { name: "description", content: "Generate a one-day exam or event timetable with custom faculty time windows, blocked rooms/labs, and general proxy support." },
-      { property: "og:title", content: "Special Day Timetable — College Timetable" },
-      { property: "og:description", content: "Flexible one-day timetable generator for exams, practicals, and college events." },
+      {
+        name: "description",
+        content:
+          "Generate a one-day exam or event timetable with custom faculty time windows, blocked rooms/labs, and general proxy support.",
+      },
+      {
+        property: "og:title",
+        content: "Special Day Timetable — College Timetable",
+      },
+      {
+        property: "og:description",
+        content:
+          "Flexible one-day timetable generator for exams, practicals, and college events.",
+      },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary" },
     ],
@@ -70,7 +98,10 @@ function SpecialDayPage() {
   const batches = useCollection<Batch>("batches");
   const specials = useCollection<SavedTimetable>("specialTimetables");
   const settingsDoc = useSingleDoc<Settings>("settings", DEFAULT_SETTINGS);
-  const cfg = useMemo(() => normalizeSettings(settingsDoc.doc as Partial<Settings>), [settingsDoc.doc]);
+  const cfg = useMemo(
+    () => normalizeSettings(settingsDoc.doc as Partial<Settings>),
+    [settingsDoc.doc],
+  );
 
   const [date, setDate] = useState(todayISO());
   const day = dayFromISO(date);
@@ -97,35 +128,69 @@ function SpecialDayPage() {
 
   const applyFullDayPreset = () => {
     setTimingMode("auto");
-    setMStart("08:00"); setMEnd("13:05"); setMCount(5); setMBreakAfter(2); setMBreakMins(30);
-    setAStart("10:20"); setAEnd("15:25"); setACount(5); setABreakAfter(3); setABreakMins(30);
+    setMStart("08:00");
+    setMEnd("13:05");
+    setMCount(5);
+    setMBreakAfter(2);
+    setMBreakMins(30);
+    setAStart("10:20");
+    setAEnd("15:25");
+    setACount(5);
+    setABreakAfter(3);
+    setABreakMins(30);
   };
 
   const loadFromDashboard = () => {
-    if (cfg.timingMode === "manual" && cfg.customSlots && cfg.customSlots.length > 0) {
-      setCustomSlots(sortCustomSlots(cfg.customSlots).map((s) => ({ ...s, shifts: [...s.shifts] })));
+    if (
+      cfg.timingMode === "manual" &&
+      cfg.customSlots &&
+      cfg.customSlots.length > 0
+    ) {
+      setCustomSlots(
+        sortCustomSlots(cfg.customSlots).map((s) => ({
+          ...s,
+          shifts: [...s.shifts],
+        })),
+      );
     } else {
       const mList = slotsForShift(cfg, "Morning");
       const aList = slotsForShift(cfg, "Afternoon");
       const merged = new Map<string, CustomSlot>();
       for (const s of mList) {
         const key = `${s.start}-${s.end}`;
-        merged.set(key, { id: `dash-${key}`, start: toHM(s.start), end: toHM(s.end), shifts: ["Morning"] });
+        merged.set(key, {
+          id: `dash-${key}`,
+          start: toHM(s.start),
+          end: toHM(s.end),
+          shifts: ["Morning"],
+        });
       }
       for (const s of aList) {
         const key = `${s.start}-${s.end}`;
         const existing = merged.get(key);
         if (existing) {
-          if (!existing.shifts.includes("Afternoon")) existing.shifts.push("Afternoon");
+          if (!existing.shifts.includes("Afternoon"))
+            existing.shifts.push("Afternoon");
         } else {
-          merged.set(key, { id: `dash-${key}`, start: toHM(s.start), end: toHM(s.end), shifts: ["Afternoon"] });
+          merged.set(key, {
+            id: `dash-${key}`,
+            start: toHM(s.start),
+            end: toHM(s.end),
+            shifts: ["Afternoon"],
+          });
         }
       }
       const next = sortCustomSlots([...merged.values()]);
-      setCustomSlots(next.length ? next : DEFAULT_CUSTOM_SLOTS.map((s) => ({ ...s, shifts: [...s.shifts] })));
+      setCustomSlots(
+        next.length
+          ? next
+          : DEFAULT_CUSTOM_SLOTS.map((s) => ({ ...s, shifts: [...s.shifts] })),
+      );
     }
     setTimingMode("manual");
-    setStatus("Dashboard timings loaded into Manual slots — edit or remove any lecture as needed.");
+    setStatus(
+      "Dashboard timings loaded into Manual slots — edit or remove any lecture as needed.",
+    );
   };
 
   const addCustomSlot = () => {
@@ -145,7 +210,9 @@ function SpecialDayPage() {
   };
 
   const updateCustomSlot = (id: string, patch: Partial<CustomSlot>) => {
-    setCustomSlots((prev) => prev.map((s) => (s.id === id ? { ...s, ...patch } : s)));
+    setCustomSlots((prev) =>
+      prev.map((s) => (s.id === id ? { ...s, ...patch } : s)),
+    );
   };
 
   const toggleCustomSlotShift = (id: string, shift: ShiftSlotType) => {
@@ -153,7 +220,12 @@ function SpecialDayPage() {
       prev.map((s) => {
         if (s.id !== id) return s;
         const has = s.shifts.includes(shift);
-        return { ...s, shifts: has ? s.shifts.filter((x) => x !== shift) : [...s.shifts, shift] };
+        return {
+          ...s,
+          shifts: has
+            ? s.shifts.filter((x) => x !== shift)
+            : [...s.shifts, shift],
+        };
       }),
     );
   };
@@ -178,12 +250,16 @@ function SpecialDayPage() {
 
   // Selections
   const [selClasses, setSelClasses] = useState<string[]>([]);
-  const [facultySchedule, setFacultySchedule] = useState<Record<string, FacultyDayConfig>>({});
+  const [facultySchedule, setFacultySchedule] = useState<
+    Record<string, FacultyDayConfig>
+  >({});
   const [blockedRooms, setBlockedRooms] = useState<string[]>([]);
 
   // Output & editing
   const [entries, setEntries] = useState<TimetableEntry[] | null>(null);
-  const [entryMeta, setEntryMeta] = useState<Record<string, SpecialDayEntryMeta>>({});
+  const [entryMeta, setEntryMeta] = useState<
+    Record<string, SpecialDayEntryMeta>
+  >({});
   const [skipped, setSkipped] = useState<SpecialDaySkip[]>([]);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
@@ -206,7 +282,15 @@ function SpecialDayPage() {
     () =>
       batches.items.flatMap((b) => {
         const divs = b.divisions?.length ? b.divisions : [];
-        if (!divs.length) return [{ key: `${b.id}::`, batchId: b.id, divisionName: "", label: b.name }];
+        if (!divs.length)
+          return [
+            {
+              key: `${b.id}::`,
+              batchId: b.id,
+              divisionName: "",
+              label: b.name,
+            },
+          ];
         return divs.map((d) => ({
           key: `${b.id}::${d.name}`,
           batchId: b.id,
@@ -217,10 +301,14 @@ function SpecialDayPage() {
     [batches.items],
   );
 
-  const toggle = (arr: string[], v: string) => (arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
+  const toggle = (arr: string[], v: string) =>
+    arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v];
 
-  const getFacCfg = (id: string): FacultyDayConfig =>
-    facultySchedule[id] || { mode: "full", start: "08:00", end: "09:00" };
+  const getFacCfg = useCallback(
+    (id: string): FacultyDayConfig =>
+      facultySchedule[id] || { mode: "full", start: "08:00", end: "09:00" },
+    [facultySchedule],
+  );
 
   const setFacMode = (id: string, mode: FacultyDayMode) => {
     setFacultySchedule((prev) => ({
@@ -232,25 +320,34 @@ function SpecialDayPage() {
   const setFacTime = (id: string, field: "start" | "end", value: string) => {
     setFacultySchedule((prev) => ({
       ...prev,
-      [id]: { ...(prev[id] || { mode: "custom", start: "08:00", end: "09:00" }), mode: "custom", [field]: value },
+      [id]: {
+        ...(prev[id] || { mode: "custom", start: "08:00", end: "09:00" }),
+        mode: "custom",
+        [field]: value,
+      },
     }));
   };
 
   const setAllFacultyMode = (mode: FacultyDayMode) => {
     const next: Record<string, FacultyDayConfig> = {};
-    for (const f of faculties.items) next[f.id] = { mode, start: "08:00", end: "09:00" };
+    for (const f of faculties.items)
+      next[f.id] = { mode, start: "08:00", end: "09:00" };
     setFacultySchedule(next);
   };
 
   const blockAllLabs = () => {
-    const labIds = rooms.items.filter((r) => r.type === "Computer Lab").map((r) => r.id);
+    const labIds = rooms.items
+      .filter((r) => r.type === "Computer Lab")
+      .map((r) => r.id);
     setBlockedRooms((prev) => Array.from(new Set([...prev, ...labIds])));
     setSkipLabs(true);
   };
 
   const morningSlots = useMemo(() => {
     if (timingMode === "manual") {
-      return sortCustomSlots(customSlots.filter((s) => s.shifts.includes("Morning"))).map((s) => ({
+      return sortCustomSlots(
+        customSlots.filter((s) => s.shifts.includes("Morning")),
+      ).map((s) => ({
         start: toMin(s.start),
         end: toMin(s.end),
       }));
@@ -260,7 +357,9 @@ function SpecialDayPage() {
 
   const afternoonSlots = useMemo(() => {
     if (timingMode === "manual") {
-      return sortCustomSlots(customSlots.filter((s) => s.shifts.includes("Afternoon"))).map((s) => ({
+      return sortCustomSlots(
+        customSlots.filter((s) => s.shifts.includes("Afternoon")),
+      ).map((s) => ({
         start: toMin(s.start),
         end: toMin(s.end),
       }));
@@ -270,18 +369,25 @@ function SpecialDayPage() {
 
   const gridSlots: SlotDef[] = useMemo(() => {
     const seen = new Map<string, SlotDef>();
-    for (const s of [...morningSlots, ...afternoonSlots]) seen.set(`${s.start}-${s.end}`, s);
+    for (const s of [...morningSlots, ...afternoonSlots])
+      seen.set(`${s.start}-${s.end}`, s);
     for (const e of entries || []) {
-      const s = toMin(e.start), en = toMin(e.end);
+      const s = toMin(e.start),
+        en = toMin(e.end);
       seen.set(`${s}-${en}`, { start: s, end: en });
     }
-    return [...seen.values()].sort((a, b) => a.start - b.start || a.end - b.end);
+    return [...seen.values()].sort(
+      (a, b) => a.start - b.start || a.end - b.end,
+    );
   }, [morningSlots, afternoonSlots, entries]);
 
   const displayedClasses = useMemo(() => {
-    if (selClasses.length) return classOptions.filter((c) => selClasses.includes(c.key));
+    if (selClasses.length)
+      return classOptions.filter((c) => selClasses.includes(c.key));
     if (entries?.length) {
-      const usedKeys = new Set(entries.map((e) => `${e.batchId}::${e.divisionName || ""}`));
+      const usedKeys = new Set(
+        entries.map((e) => `${e.batchId}::${e.divisionName || ""}`),
+      );
       const matched = classOptions.filter((c) => usedKeys.has(c.key));
       if (matched.length) return matched;
     }
@@ -289,9 +395,15 @@ function SpecialDayPage() {
   }, [classOptions, selClasses, entries]);
 
   const subjName = (id: string) =>
-    isGeneralProxySubject(id) ? "General Proxy" : (subjects.items.find((s) => s.id === id)?.name || "—");
-  const facName = (id: string) => faculties.items.find((f) => f.id === id)?.name || "—";
-  const roomName = (id: string) => rooms.items.find((r) => r.id === id)?.name || "—";
+    isGeneralProxySubject(id)
+      ? "General Proxy"
+      : subjects.items.find((s) => s.id === id)?.name || "—";
+  const facName = useCallback(
+    (id: string) => faculties.items.find((f) => f.id === id)?.name || "—",
+    [faculties.items],
+  );
+  const roomName = (id: string) =>
+    rooms.items.find((r) => r.id === id)?.name || "—";
 
   const subjectsForExport = useMemo<Subject[]>(
     () => [
@@ -305,11 +417,11 @@ function SpecialDayPage() {
     const map: Record<string, FacultyDayConfig> = {};
     for (const f of faculties.items) map[f.id] = getFacCfg(f.id);
     return map;
-  }, [faculties.items, facultySchedule]);
+  }, [faculties.items, getFacCfg]);
 
   const availableFacCount = useMemo(
     () => faculties.items.filter((f) => getFacCfg(f.id).mode !== "off").length,
-    [faculties.items, facultySchedule],
+    [faculties.items, getFacCfg],
   );
 
   const generate = () => {
@@ -318,7 +430,9 @@ function SpecialDayPage() {
       return;
     }
     if (!morningSlots.length && !afternoonSlots.length) {
-      setStatus("Configure at least one session — set start/end times and lecture count > 0.");
+      setStatus(
+        "Configure at least one session — set start/end times and lecture count > 0.",
+      );
       return;
     }
     setBusy(true);
@@ -329,6 +443,7 @@ function SpecialDayPage() {
         faculties: faculties.items,
         rooms: rooms.items,
         batches: batches.items,
+        labReservationRules: cfg.labReservationRules,
         sessions: [
           { name: "Morning", slots: morningSlots },
           { name: "Afternoon", slots: afternoonSlots },
@@ -351,16 +466,27 @@ function SpecialDayPage() {
         `${res.entries.length} lecture(s) generated for ${day} ${date} • ${res.skipped.length} unfilled slot(s). Click any card to edit manually.`,
       );
     } catch (err) {
-      setStatus(`Generation failed: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(
+        `Generation failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setBusy(false);
     }
   };
 
   // Manual cell edit
-  const openCellEdit = (slot: SlotDef, batchId: string, divisionName: string, entry?: TimetableEntry) => {
+  const openCellEdit = (
+    slot: SlotDef,
+    batchId: string,
+    divisionName: string,
+    entry?: TimetableEntry,
+  ) => {
     setEditModal({ entry, slot, batchId, divisionName });
-    setEditSubj(entry?.subjectId || subjects.items.find((s) => s.batchId === batchId)?.id || "");
+    setEditSubj(
+      entry?.subjectId ||
+        subjects.items.find((s) => s.batchId === batchId)?.id ||
+        "",
+    );
     setEditFac(entry?.facultyId || "");
     setEditRoom(entry?.roomId || "");
     setEditSubGroup(entry?.subGroup || "");
@@ -410,7 +536,9 @@ function SpecialDayPage() {
 
   const deleteCellEntry = () => {
     if (!editModal?.entry) return;
-    setEntries((prev) => (prev || []).filter((e) => e.id !== editModal.entry!.id));
+    setEntries((prev) =>
+      (prev || []).filter((e) => e.id !== editModal.entry!.id),
+    );
     setEditModal(null);
     setStatus("Lecture removed from special day.");
   };
@@ -452,7 +580,9 @@ function SpecialDayPage() {
       );
       setStatus("PDF downloaded");
     } catch (err) {
-      setStatus(`PDF failed: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(
+        `PDF failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setBusy(false);
     }
@@ -469,7 +599,9 @@ function SpecialDayPage() {
       );
       setStatus("Excel downloaded");
     } catch (err) {
-      setStatus(`Excel failed: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(
+        `Excel failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setBusy(false);
     }
@@ -489,9 +621,13 @@ function SpecialDayPage() {
         createdAt: now,
         updatedAt: now,
       } as Omit<SavedTimetable, "id">);
-      setStatus("Saved as a separate special-day timetable — main timetable untouched.");
+      setStatus(
+        "Saved as a separate special-day timetable — main timetable untouched.",
+      );
     } catch (err) {
-      setStatus(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      setStatus(
+        `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+      );
     } finally {
       setBusy(false);
     }
@@ -509,13 +645,35 @@ function SpecialDayPage() {
   const facSummary = useMemo(() => {
     if (!entries?.length) return [];
     const counts = new Map<string, number>();
-    for (const e of entries) counts.set(e.facultyId, (counts.get(e.facultyId) || 0) + 1);
+    for (const e of entries)
+      counts.set(e.facultyId, (counts.get(e.facultyId) || 0) + 1);
     return [...counts.entries()]
       .map(([id, count]) => ({ id, name: facName(id), count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-  }, [entries, faculties.items]);
+  }, [entries, facName]);
 
-  const availableGroups = ["Normal BCA", "BCA/AI", "BCA/CS"];
+  const availableGroups = useMemo(
+    () =>
+      Array.from(
+        new Set([
+          ...batches.items.flatMap((batch) =>
+            (batch.divisions || []).flatMap(
+              (division) => division.courses || [],
+            ),
+          ),
+          ...subjects.items.flatMap((subject) => [
+            subject.subGroup || "",
+            ...(subject.assignments || []).map(
+              (assignment) => assignment.group,
+            ),
+          ]),
+        ]),
+      )
+        .map((group) => group.trim())
+        .filter(Boolean)
+        .sort((a, b) => a.localeCompare(b)),
+    [batches.items, subjects.items],
+  );
 
   return (
     <AppShell>
@@ -525,24 +683,67 @@ function SpecialDayPage() {
           subtitle="For practical exams, theory exams, events, and short-staffed days. Main timetables are never touched."
           actions={
             <>
-              <Button onClick={generate} disabled={busy || !!manualSlotError}>Generate Special Day</Button>
-              <Button variant="secondary" onClick={() => window.print()} disabled={!entries?.length}>Print</Button>
-              <Button variant="secondary" onClick={exportExcel} disabled={!entries?.length || busy}>Excel</Button>
-              <Button variant="secondary" onClick={exportPdf} disabled={!entries?.length || busy}>PDF</Button>
-              <Button variant="secondary" onClick={saveSeparately} disabled={!entries?.length || busy}>Save separately</Button>
+              <Button onClick={generate} disabled={busy || !!manualSlotError}>
+                Generate Special Day
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => window.print()}
+                disabled={!entries?.length}
+              >
+                Print
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={exportExcel}
+                disabled={!entries?.length || busy}
+              >
+                Excel
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={exportPdf}
+                disabled={!entries?.length || busy}
+              >
+                PDF
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={saveSeparately}
+                disabled={!entries?.length || busy}
+              >
+                Save separately
+              </Button>
             </>
           }
         />
       </div>
 
-      {status && <Card className="no-print p-3 mb-4 text-sm bg-slate-50">{status}</Card>}
+      {status && (
+        <Card className="no-print p-3 mb-4 text-sm bg-slate-50">{status}</Card>
+      )}
 
       {/* 1. Date & Name */}
       <Card className="no-print p-4 mb-4 grid md:grid-cols-4 gap-3">
-        <TextField label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
-        <div className="text-sm self-end pb-2 text-slate-600">Weekday: <b>{day}</b></div>
-        <TextField label="Event / Exam name" value={ttName} onChange={(e) => setTtName(e.target.value)} />
-        <Select label="Export format" value={exportScope} onChange={(e) => setExportScope(e.target.value as SpecialExportScope)}>
+        <TextField
+          label="Date"
+          type="date"
+          value={date}
+          onChange={(e) => setDate(e.target.value)}
+        />
+        <div className="text-sm self-end pb-2 text-slate-600">
+          Weekday: <b>{day}</b>
+        </div>
+        <TextField
+          label="Event / Exam name"
+          value={ttName}
+          onChange={(e) => setTtName(e.target.value)}
+        />
+        <Select
+          label="Export format"
+          value={exportScope}
+          onChange={(e) => setExportScope(e.target.value as SpecialExportScope)}
+        >
           <option value="all">All-in-One (Division + Faculty + Room)</option>
           <option value="division">Division-wise (Morning & Afternoon)</option>
           <option value="faculty">Faculty-wise (Duty Chart)</option>
@@ -559,7 +760,9 @@ function SpecialDayPage() {
                 type="button"
                 onClick={() => setTimingMode("auto")}
                 className={`px-3 py-1 text-xs rounded transition-colors ${
-                  timingMode === "auto" ? "bg-white shadow-sm font-semibold text-indigo-700" : "text-slate-600 hover:text-slate-900"
+                  timingMode === "auto"
+                    ? "bg-white shadow-sm font-semibold text-indigo-700"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 Auto (Equal Split)
@@ -568,7 +771,9 @@ function SpecialDayPage() {
                 type="button"
                 onClick={() => setTimingMode("manual")}
                 className={`px-3 py-1 text-xs rounded transition-colors ${
-                  timingMode === "manual" ? "bg-white shadow-sm font-semibold text-indigo-700" : "text-slate-600 hover:text-slate-900"
+                  timingMode === "manual"
+                    ? "bg-white shadow-sm font-semibold text-indigo-700"
+                    : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 Manual (Custom Slots)
@@ -582,9 +787,13 @@ function SpecialDayPage() {
           </div>
 
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" onClick={loadFromDashboard}>Load from Dashboard</Button>
+            <Button variant="secondary" onClick={loadFromDashboard}>
+              Load from Dashboard
+            </Button>
             {timingMode === "auto" && (
-              <Button variant="secondary" onClick={applyFullDayPreset}>Full Day Preset (5+5 lec, 30m break)</Button>
+              <Button variant="secondary" onClick={applyFullDayPreset}>
+                Full Day Preset (5+5 lec, 30m break)
+              </Button>
             )}
           </div>
         </div>
@@ -594,16 +803,52 @@ function SpecialDayPage() {
             <Card className="p-4">
               <div className="font-semibold text-sm mb-2">Morning session</div>
               <div className="grid grid-cols-3 gap-3">
-                <TextField label="Start" type="time" value={mStart} onChange={(e) => setMStart(e.target.value)} />
-                <TextField label="End" type="time" value={mEnd} onChange={(e) => setMEnd(e.target.value)} />
-                <TextField label="Lectures" type="number" min={0} max={12} value={mCount}
-                  onChange={(e) => setMCount(Math.max(0, Math.min(12, Number(e.target.value) || 0)))} />
+                <TextField
+                  label="Start"
+                  type="time"
+                  value={mStart}
+                  onChange={(e) => setMStart(e.target.value)}
+                />
+                <TextField
+                  label="End"
+                  type="time"
+                  value={mEnd}
+                  onChange={(e) => setMEnd(e.target.value)}
+                />
+                <TextField
+                  label="Lectures"
+                  type="number"
+                  min={0}
+                  max={12}
+                  value={mCount}
+                  onChange={(e) =>
+                    setMCount(
+                      Math.max(0, Math.min(12, Number(e.target.value) || 0)),
+                    )
+                  }
+                />
               </div>
               <div className="grid grid-cols-2 gap-3 mt-2">
-                <TextField label="Break after lec # (0 = none)" type="number" min={0} max={Math.max(0, mCount - 1)} value={mBreakAfter}
-                  onChange={(e) => setMBreakAfter(Math.max(0, Number(e.target.value) || 0))} />
-                <TextField label="Break duration (min)" type="number" min={0} max={90} value={mBreakMins}
-                  onChange={(e) => setMBreakMins(Math.max(0, Number(e.target.value) || 0))} />
+                <TextField
+                  label="Break after lec # (0 = none)"
+                  type="number"
+                  min={0}
+                  max={Math.max(0, mCount - 1)}
+                  value={mBreakAfter}
+                  onChange={(e) =>
+                    setMBreakAfter(Math.max(0, Number(e.target.value) || 0))
+                  }
+                />
+                <TextField
+                  label="Break duration (min)"
+                  type="number"
+                  min={0}
+                  max={90}
+                  value={mBreakMins}
+                  onChange={(e) =>
+                    setMBreakMins(Math.max(0, Number(e.target.value) || 0))
+                  }
+                />
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {morningSlots.map((s, i) => (
@@ -613,26 +858,70 @@ function SpecialDayPage() {
                         Break {toHM(morningSlots[i - 1].end)}–{toHM(s.start)}
                       </span>
                     )}
-                    <span className="px-2 py-0.5 rounded bg-white border text-xs text-slate-600">{toHM(s.start)}–{toHM(s.end)}</span>
+                    <span className="px-2 py-0.5 rounded bg-white border text-xs text-slate-600">
+                      {toHM(s.start)}–{toHM(s.end)}
+                    </span>
                   </Fragment>
                 ))}
-                {!morningSlots.length && <span className="text-xs text-slate-400">No morning periods.</span>}
+                {!morningSlots.length && (
+                  <span className="text-xs text-slate-400">
+                    No morning periods.
+                  </span>
+                )}
               </div>
             </Card>
 
             <Card className="p-4">
-              <div className="font-semibold text-sm mb-2">Afternoon session</div>
+              <div className="font-semibold text-sm mb-2">
+                Afternoon session
+              </div>
               <div className="grid grid-cols-3 gap-3">
-                <TextField label="Start" type="time" value={aStart} onChange={(e) => setAStart(e.target.value)} />
-                <TextField label="End" type="time" value={aEnd} onChange={(e) => setAEnd(e.target.value)} />
-                <TextField label="Lectures" type="number" min={0} max={12} value={aCount}
-                  onChange={(e) => setACount(Math.max(0, Math.min(12, Number(e.target.value) || 0)))} />
+                <TextField
+                  label="Start"
+                  type="time"
+                  value={aStart}
+                  onChange={(e) => setAStart(e.target.value)}
+                />
+                <TextField
+                  label="End"
+                  type="time"
+                  value={aEnd}
+                  onChange={(e) => setAEnd(e.target.value)}
+                />
+                <TextField
+                  label="Lectures"
+                  type="number"
+                  min={0}
+                  max={12}
+                  value={aCount}
+                  onChange={(e) =>
+                    setACount(
+                      Math.max(0, Math.min(12, Number(e.target.value) || 0)),
+                    )
+                  }
+                />
               </div>
               <div className="grid grid-cols-2 gap-3 mt-2">
-                <TextField label="Break after lec # (0 = none)" type="number" min={0} max={Math.max(0, aCount - 1)} value={aBreakAfter}
-                  onChange={(e) => setABreakAfter(Math.max(0, Number(e.target.value) || 0))} />
-                <TextField label="Break duration (min)" type="number" min={0} max={90} value={aBreakMins}
-                  onChange={(e) => setABreakMins(Math.max(0, Number(e.target.value) || 0))} />
+                <TextField
+                  label="Break after lec # (0 = none)"
+                  type="number"
+                  min={0}
+                  max={Math.max(0, aCount - 1)}
+                  value={aBreakAfter}
+                  onChange={(e) =>
+                    setABreakAfter(Math.max(0, Number(e.target.value) || 0))
+                  }
+                />
+                <TextField
+                  label="Break duration (min)"
+                  type="number"
+                  min={0}
+                  max={90}
+                  value={aBreakMins}
+                  onChange={(e) =>
+                    setABreakMins(Math.max(0, Number(e.target.value) || 0))
+                  }
+                />
               </div>
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {afternoonSlots.map((s, i) => (
@@ -642,10 +931,16 @@ function SpecialDayPage() {
                         Break {toHM(afternoonSlots[i - 1].end)}–{toHM(s.start)}
                       </span>
                     )}
-                    <span className="px-2 py-0.5 rounded bg-white border text-xs text-slate-600">{toHM(s.start)}–{toHM(s.end)}</span>
+                    <span className="px-2 py-0.5 rounded bg-white border text-xs text-slate-600">
+                      {toHM(s.start)}–{toHM(s.end)}
+                    </span>
                   </Fragment>
                 ))}
-                {!afternoonSlots.length && <span className="text-xs text-slate-400">No afternoon periods.</span>}
+                {!afternoonSlots.length && (
+                  <span className="text-xs text-slate-400">
+                    No afternoon periods.
+                  </span>
+                )}
               </div>
             </Card>
           </div>
@@ -653,12 +948,17 @@ function SpecialDayPage() {
           <Card className="p-4">
             <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
               <div>
-                <div className="font-semibold text-sm">Manual Lecture Slots ({customSlots.length})</div>
+                <div className="font-semibold text-sm">
+                  Manual Lecture Slots ({customSlots.length})
+                </div>
                 <div className="text-xs text-slate-500">
-                  Morning: <b>{morningSlots.length}</b> lec • Afternoon: <b>{afternoonSlots.length}</b> lec
+                  Morning: <b>{morningSlots.length}</b> lec • Afternoon:{" "}
+                  <b>{afternoonSlots.length}</b> lec
                 </div>
               </div>
-              <Button variant="secondary" onClick={addCustomSlot}>+ Add Slot</Button>
+              <Button variant="secondary" onClick={addCustomSlot}>
+                + Add Slot
+              </Button>
             </div>
 
             {manualSlotError && (
@@ -671,29 +971,42 @@ function SpecialDayPage() {
               {sortCustomSlots(customSlots).map((slot, idx) => {
                 const dur = toMin(slot.end) - toMin(slot.start);
                 return (
-                  <div key={slot.id} className="flex flex-wrap items-center gap-3 rounded border bg-slate-50 px-3 py-2 text-xs">
-                    <span className="font-semibold text-slate-600 w-12">Lec {idx + 1}</span>
+                  <div
+                    key={slot.id}
+                    className="flex flex-wrap items-center gap-3 rounded border bg-slate-50 px-3 py-2 text-xs"
+                  >
+                    <span className="font-semibold text-slate-600 w-12">
+                      Lec {idx + 1}
+                    </span>
                     <input
                       type="time"
                       value={slot.start}
-                      onChange={(e) => updateCustomSlot(slot.id, { start: e.target.value })}
+                      onChange={(e) =>
+                        updateCustomSlot(slot.id, { start: e.target.value })
+                      }
                       className="border rounded px-2 py-1 bg-white"
                     />
                     <span className="text-slate-400">to</span>
                     <input
                       type="time"
                       value={slot.end}
-                      onChange={(e) => updateCustomSlot(slot.id, { end: e.target.value })}
+                      onChange={(e) =>
+                        updateCustomSlot(slot.id, { end: e.target.value })
+                      }
                       className="border rounded px-2 py-1 bg-white"
                     />
-                    <span className="text-slate-500 w-14">({dur > 0 ? `${dur}m` : "—"})</span>
+                    <span className="text-slate-500 w-14">
+                      ({dur > 0 ? `${dur}m` : "—"})
+                    </span>
 
                     <label className="flex items-center gap-1.5 cursor-pointer">
                       <input
                         type="checkbox"
                         className="accent-orange-600"
                         checked={slot.shifts.includes("Morning")}
-                        onChange={() => toggleCustomSlotShift(slot.id, "Morning")}
+                        onChange={() =>
+                          toggleCustomSlotShift(slot.id, "Morning")
+                        }
                       />
                       Morning
                     </label>
@@ -702,7 +1015,9 @@ function SpecialDayPage() {
                         type="checkbox"
                         className="accent-indigo-600"
                         checked={slot.shifts.includes("Afternoon")}
-                        onChange={() => toggleCustomSlotShift(slot.id, "Afternoon")}
+                        onChange={() =>
+                          toggleCustomSlotShift(slot.id, "Afternoon")
+                        }
                       />
                       Afternoon
                     </label>
@@ -719,7 +1034,10 @@ function SpecialDayPage() {
                 );
               })}
               {!customSlots.length && (
-                <div className="text-xs text-slate-400 italic py-2">No slots configured. Click "+ Add Slot" or "Load from Dashboard".</div>
+                <div className="text-xs text-slate-400 italic py-2">
+                  No slots configured. Click "+ Add Slot" or "Load from
+                  Dashboard".
+                </div>
               )}
             </div>
           </Card>
@@ -731,23 +1049,46 @@ function SpecialDayPage() {
         <Card className="p-4">
           <div className="flex items-center justify-between mb-2">
             <div className="font-semibold text-sm">
-              1. Classes Called Today <span className="text-xs font-normal text-slate-500">({selClasses.length ? `${selClasses.length} selected` : "all"})</span>
+              1. Classes Called Today{" "}
+              <span className="text-xs font-normal text-slate-500">
+                ({selClasses.length ? `${selClasses.length} selected` : "all"})
+              </span>
             </div>
             <div className="flex flex-wrap gap-2 text-xs">
               {batches.items.map((b) => (
-                <button key={b.id} type="button" className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
-                  onClick={() => setSelClasses(classOptions.filter((c) => c.batchId === b.id).map((c) => c.key))}>
+                <button
+                  key={b.id}
+                  type="button"
+                  className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 hover:bg-indigo-100"
+                  onClick={() =>
+                    setSelClasses(
+                      classOptions
+                        .filter((c) => c.batchId === b.id)
+                        .map((c) => c.key),
+                    )
+                  }
+                >
                   Only {b.name}
                 </button>
               ))}
-              <button type="button" className="underline text-slate-500" onClick={() => setSelClasses([])}>All</button>
+              <button
+                type="button"
+                className="underline text-slate-500"
+                onClick={() => setSelClasses([])}
+              >
+                All
+              </button>
             </div>
           </div>
           <div className="max-h-44 overflow-auto grid grid-cols-2 gap-1">
             {classOptions.map((c) => (
               <label key={c.key} className="flex items-center gap-2 text-sm">
-                <input type="checkbox" className="accent-indigo-600" checked={selClasses.includes(c.key)}
-                  onChange={() => setSelClasses((p) => toggle(p, c.key))} />
+                <input
+                  type="checkbox"
+                  className="accent-indigo-600"
+                  checked={selClasses.includes(c.key)}
+                  onChange={() => setSelClasses((p) => toggle(p, c.key))}
+                />
                 {c.label}
               </label>
             ))}
@@ -757,23 +1098,46 @@ function SpecialDayPage() {
         <Card className="p-4">
           <div className="flex items-center justify-between mb-2">
             <div className="font-semibold text-sm">
-              2. Block Rooms / Labs <span className="text-xs font-normal text-slate-500">({blockedRooms.length} blocked)</span>
+              2. Block Rooms / Labs{" "}
+              <span className="text-xs font-normal text-slate-500">
+                ({blockedRooms.length} blocked)
+              </span>
             </div>
             <div className="flex gap-2 text-xs">
-              <button type="button" className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 hover:bg-rose-100" onClick={blockAllLabs}>
+              <button
+                type="button"
+                className="px-2 py-0.5 rounded bg-rose-50 text-rose-700 hover:bg-rose-100"
+                onClick={blockAllLabs}
+              >
                 Block All Labs
               </button>
-              <button type="button" className="underline text-slate-500" onClick={() => setBlockedRooms([])}>Unblock All</button>
+              <button
+                type="button"
+                className="underline text-slate-500"
+                onClick={() => setBlockedRooms([])}
+              >
+                Unblock All
+              </button>
             </div>
           </div>
           <div className="max-h-44 overflow-auto grid grid-cols-2 gap-1">
             {rooms.items.map((r) => {
               const blocked = blockedRooms.includes(r.id);
               return (
-                <label key={r.id} className={`flex items-center gap-2 text-sm ${blocked ? "text-rose-700 line-through" : ""}`}>
-                  <input type="checkbox" className="accent-rose-600" checked={blocked}
-                    onChange={() => setBlockedRooms((p) => toggle(p, r.id))} />
-                  {r.name} <span className="text-xs text-slate-400">({r.type === "Computer Lab" ? "Lab" : "Room"})</span>
+                <label
+                  key={r.id}
+                  className={`flex items-center gap-2 text-sm ${blocked ? "text-rose-700 line-through" : ""}`}
+                >
+                  <input
+                    type="checkbox"
+                    className="accent-rose-600"
+                    checked={blocked}
+                    onChange={() => setBlockedRooms((p) => toggle(p, r.id))}
+                  />
+                  {r.name}{" "}
+                  <span className="text-xs text-slate-400">
+                    ({r.type === "Computer Lab" ? "Lab" : "Room"})
+                  </span>
                 </label>
               );
             })}
@@ -786,27 +1150,48 @@ function SpecialDayPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <div>
             <div className="font-semibold text-sm">
-              3. Faculty Availability Today <span className="text-xs font-normal text-slate-500">({availableFacCount} of {faculties.items.length} available)</span>
+              3. Faculty Availability Today{" "}
+              <span className="text-xs font-normal text-slate-500">
+                ({availableFacCount} of {faculties.items.length} available)
+              </span>
             </div>
             <div className="text-xs text-slate-500">
-              Use <b>Custom</b> for exam supervisors (e.g. free 11:00–15:00 after morning duty) and <b>OFF</b> for full-day duty / leave.
+              Use <b>Custom</b> for exam supervisors (e.g. free 11:00–15:00
+              after morning duty) and <b>OFF</b> for full-day duty / leave.
             </div>
           </div>
           <div className="flex gap-2 text-xs">
-            <Button variant="secondary" onClick={() => setAllFacultyMode("full")}>All Full Day</Button>
-            <Button variant="secondary" onClick={() => setAllFacultyMode("off")}>All OFF</Button>
+            <Button
+              variant="secondary"
+              onClick={() => setAllFacultyMode("full")}
+            >
+              All Full Day
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => setAllFacultyMode("off")}
+            >
+              All OFF
+            </Button>
           </div>
         </div>
         <div className="grid md:grid-cols-2 gap-2 max-h-64 overflow-auto pr-1">
           {faculties.items.map((f) => {
             const fc = getFacCfg(f.id);
             return (
-              <div key={f.id} className={`flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs ${fc.mode === "off" ? "bg-rose-50 border-rose-200" : fc.mode === "custom" ? "bg-amber-50 border-amber-200" : "bg-white"}`}>
+              <div
+                key={f.id}
+                className={`flex flex-wrap items-center justify-between gap-2 p-2 rounded border text-xs ${fc.mode === "off" ? "bg-rose-50 border-rose-200" : fc.mode === "custom" ? "bg-amber-50 border-amber-200" : "bg-white"}`}
+              >
                 <span className="font-medium text-sm">{f.name}</span>
                 <div className="flex items-center gap-1">
                   {(["full", "custom", "off"] as FacultyDayMode[]).map((m) => (
-                    <button key={m} type="button" onClick={() => setFacMode(f.id, m)}
-                      className={`px-2 py-0.5 rounded border capitalize ${fc.mode === m ? (m === "off" ? "bg-rose-600 text-white border-rose-600" : m === "custom" ? "bg-amber-600 text-white border-amber-600" : "bg-emerald-600 text-white border-emerald-600") : "bg-white text-slate-600"}`}>
+                    <button
+                      key={m}
+                      type="button"
+                      onClick={() => setFacMode(f.id, m)}
+                      className={`px-2 py-0.5 rounded border capitalize ${fc.mode === m ? (m === "off" ? "bg-rose-600 text-white border-rose-600" : m === "custom" ? "bg-amber-600 text-white border-amber-600" : "bg-emerald-600 text-white border-emerald-600") : "bg-white text-slate-600"}`}
+                    >
                       {m === "full" ? "Full" : m === "off" ? "OFF" : "Custom"}
                     </button>
                   ))}
@@ -814,11 +1199,21 @@ function SpecialDayPage() {
                 {fc.mode === "custom" && (
                   <div className="flex items-center gap-1 w-full mt-1">
                     <span className="text-slate-500">Free:</span>
-                    <input type="time" value={fc.start || "08:00"} onChange={(e) => setFacTime(f.id, "start", e.target.value)}
-                      className="border rounded px-1.5 py-0.5 bg-white text-xs" />
+                    <input
+                      type="time"
+                      value={fc.start || "08:00"}
+                      onChange={(e) =>
+                        setFacTime(f.id, "start", e.target.value)
+                      }
+                      className="border rounded px-1.5 py-0.5 bg-white text-xs"
+                    />
                     <span>to</span>
-                    <input type="time" value={fc.end || "09:00"} onChange={(e) => setFacTime(f.id, "end", e.target.value)}
-                      className="border rounded px-1.5 py-0.5 bg-white text-xs" />
+                    <input
+                      type="time"
+                      value={fc.end || "09:00"}
+                      onChange={(e) => setFacTime(f.id, "end", e.target.value)}
+                      className="border rounded px-1.5 py-0.5 bg-white text-xs"
+                    />
                   </div>
                 )}
               </div>
@@ -830,32 +1225,71 @@ function SpecialDayPage() {
       {/* 5. Rules Toggles */}
       <Card className="no-print p-4 mb-4 flex flex-wrap items-center gap-5 text-sm">
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={bifurcateGroups} onChange={(e) => setBifurcateGroups(e.target.checked)} className="accent-indigo-600" />
-          <b>Bifurcate Groups</b> (Normal BCA / AI / CS parallel)
+          <input
+            type="checkbox"
+            checked={bifurcateGroups}
+            onChange={(e) => setBifurcateGroups(e.target.checked)}
+            className="accent-indigo-600"
+          />
+          <b>Schedule groups in parallel</b> (when the subject has multiple
+          group assignments)
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={allowClassProxy} onChange={(e) => setAllowClassProxy(e.target.checked)} className="accent-indigo-600" />
+          <input
+            type="checkbox"
+            checked={allowClassProxy}
+            onChange={(e) => setAllowClassProxy(e.target.checked)}
+            className="accent-indigo-600"
+          />
           <b>Allow Class Proxy</b> (same-class own subject extra lec)
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={allowGeneralProxy} onChange={(e) => setAllowGeneralProxy(e.target.checked)} className="accent-indigo-600" />
+          <input
+            type="checkbox"
+            checked={allowGeneralProxy}
+            onChange={(e) => setAllowGeneralProxy(e.target.checked)}
+            className="accent-indigo-600"
+          />
           <b>Allow General Proxy</b> (any free faculty)
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={skipLabs} onChange={(e) => setSkipLabs(e.target.checked)} className="accent-indigo-600" />
+          <input
+            type="checkbox"
+            checked={skipLabs}
+            onChange={(e) => setSkipLabs(e.target.checked)}
+            className="accent-indigo-600"
+          />
           <b>Skip Labs</b> (Theory only)
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={allowClubbing} onChange={(e) => setAllowClubbing(e.target.checked)} className="accent-indigo-600" />
+          <input
+            type="checkbox"
+            checked={allowClubbing}
+            onChange={(e) => setAllowClubbing(e.target.checked)}
+            className="accent-indigo-600"
+          />
           <b>Allow Clubbing</b> (combine 2 divisions if faculty short)
         </label>
         <label className="flex items-center gap-2">
-          <input type="checkbox" checked={respectAvailability} onChange={(e) => setRespectAvailability(e.target.checked)} className="accent-indigo-600" />
+          <input
+            type="checkbox"
+            checked={respectAvailability}
+            onChange={(e) => setRespectAvailability(e.target.checked)}
+            className="accent-indigo-600"
+          />
           Respect regular shift windows
         </label>
         <div className="w-48">
-          <TextField label="Max lectures / faculty (0 = ∞)" type="number" min={0} max={12}
-            value={maxPerFaculty} onChange={(e) => setMaxPerFaculty(Math.max(0, Number(e.target.value) || 0))} />
+          <TextField
+            label="Max lectures / faculty (0 = ∞)"
+            type="number"
+            min={0}
+            max={12}
+            value={maxPerFaculty}
+            onChange={(e) =>
+              setMaxPerFaculty(Math.max(0, Number(e.target.value) || 0))
+            }
+          />
         </div>
       </Card>
 
@@ -869,9 +1303,16 @@ function SpecialDayPage() {
           <table className="w-full border-collapse text-xs">
             <thead>
               <tr>
-                <th className="border border-slate-300 bg-slate-100 p-2 w-28">Time</th>
+                <th className="border border-slate-300 bg-slate-100 p-2 w-28">
+                  Time
+                </th>
                 {displayedClasses.map((c) => (
-                  <th key={c.key} className="border border-slate-300 bg-slate-100 p-2">{c.label}</th>
+                  <th
+                    key={c.key}
+                    className="border border-slate-300 bg-slate-100 p-2"
+                  >
+                    {c.label}
+                  </th>
                 ))}
               </tr>
             </thead>
@@ -884,11 +1325,18 @@ function SpecialDayPage() {
                 return (
                   <Fragment key={`${slot.start}-${slot.end}`}>
                     {hasBreakGap && prev && (
-                      <tr className={isShiftGap ? "bg-slate-100" : "bg-amber-50"}>
-                        <td className={`border border-slate-300 p-1.5 text-center font-semibold ${isShiftGap ? "text-slate-600" : "text-amber-800"}`}>
+                      <tr
+                        className={isShiftGap ? "bg-slate-100" : "bg-amber-50"}
+                      >
+                        <td
+                          className={`border border-slate-300 p-1.5 text-center font-semibold ${isShiftGap ? "text-slate-600" : "text-amber-800"}`}
+                        >
                           {toHM(prev.end)}–{toHM(slot.start)}
                         </td>
-                        <td colSpan={displayedClasses.length} className={`border border-slate-300 p-1.5 text-center font-semibold tracking-wide ${isShiftGap ? "text-slate-600" : "text-amber-800"}`}>
+                        <td
+                          colSpan={displayedClasses.length}
+                          className={`border border-slate-300 p-1.5 text-center font-semibold tracking-wide ${isShiftGap ? "text-slate-600" : "text-amber-800"}`}
+                        >
                           {isShiftGap
                             ? `MORNING / AFTERNOON SHIFT GAP (${gapMins} min)`
                             : `RECESS / BREAK (${gapMins} min)`}
@@ -908,41 +1356,77 @@ function SpecialDayPage() {
                             toMin(e.end) > slot.start,
                         );
                         return (
-                          <td key={c.key}
+                          <td
+                            key={c.key}
                             className="border border-slate-300 p-1.5 align-top min-w-36"
-                            onClick={() => { if (!cell.length) openCellEdit(slot, c.batchId, c.divisionName); }}>
+                            onClick={() => {
+                              if (!cell.length)
+                                openCellEdit(slot, c.batchId, c.divisionName);
+                            }}
+                          >
                             {cell.length ? (
                               <div className="space-y-1">
                                 {cell.map((e) => {
                                   const m = entryMeta[e.id];
                                   return (
-                                    <div key={e.id}
-                                      onClick={(ev) => { ev.stopPropagation(); openCellEdit(slot, c.batchId, c.divisionName, e); }}
-                                      className="p-2 rounded border bg-indigo-50/60 border-indigo-200 cursor-pointer hover:bg-indigo-100/60">
+                                    <div
+                                      key={e.id}
+                                      onClick={(ev) => {
+                                        ev.stopPropagation();
+                                        openCellEdit(
+                                          slot,
+                                          c.batchId,
+                                          c.divisionName,
+                                          e,
+                                        );
+                                      }}
+                                      className="p-2 rounded border bg-indigo-50/60 border-indigo-200 cursor-pointer hover:bg-indigo-100/60"
+                                    >
                                       {e.subGroup && (
                                         <span className="mb-1 inline-block px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-semibold">
                                           {e.subGroup}
                                         </span>
                                       )}
-                                      <div className="font-semibold">{subjName(e.subjectId)}{e.isLab && " (Lab)"}</div>
-                                      <div className="text-slate-700">{facName(e.facultyId)}</div>
-                                      <div className="text-slate-500">Room: <b>{roomName(e.roomId)}</b></div>
+                                      <div className="font-semibold">
+                                        {subjName(e.subjectId)}
+                                        {e.isLab && " (Lab)"}
+                                      </div>
+                                      <div className="text-slate-700">
+                                        {facName(e.facultyId)}
+                                      </div>
+                                      <div className="text-slate-500">
+                                        Room: <b>{roomName(e.roomId)}</b>
+                                      </div>
                                       {m && (
-                                        <span className={`mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${TAG_STYLE[m.tag]}`}>
-                                          {m.tag}{m.note ? ` · ${m.note}` : ""}
+                                        <span
+                                          className={`mt-1 inline-block px-1.5 py-0.5 rounded text-[10px] font-semibold ${TAG_STYLE[m.tag]}`}
+                                        >
+                                          {m.tag}
+                                          {m.note ? ` · ${m.note}` : ""}
                                         </span>
                                       )}
                                     </div>
                                   );
                                 })}
-                                <button type="button"
-                                  onClick={(ev) => { ev.stopPropagation(); openCellEdit(slot, c.batchId, c.divisionName); }}
-                                  className="no-print w-full rounded border border-dashed border-slate-300 text-slate-400 hover:text-indigo-600 hover:border-indigo-300 text-[10px] py-0.5">
+                                <button
+                                  type="button"
+                                  onClick={(ev) => {
+                                    ev.stopPropagation();
+                                    openCellEdit(
+                                      slot,
+                                      c.batchId,
+                                      c.divisionName,
+                                    );
+                                  }}
+                                  className="no-print w-full rounded border border-dashed border-slate-300 text-slate-400 hover:text-indigo-600 hover:border-indigo-300 text-[10px] py-0.5"
+                                >
                                   + Add group
                                 </button>
                               </div>
                             ) : (
-                              <div className="text-slate-300 text-center py-3 cursor-pointer hover:text-indigo-600 no-print">+ Add</div>
+                              <div className="text-slate-300 text-center py-3 cursor-pointer hover:text-indigo-600 no-print">
+                                + Add
+                              </div>
                             )}
                           </td>
                         );
@@ -956,9 +1440,14 @@ function SpecialDayPage() {
 
           {facSummary.length > 0 && (
             <div className="mt-4 pt-3 border-t text-xs">
-              <span className="font-semibold text-slate-600 mr-2">Faculty Load Today:</span>
+              <span className="font-semibold text-slate-600 mr-2">
+                Faculty Load Today:
+              </span>
               {facSummary.map((f) => (
-                <span key={f.id} className="inline-block mr-2 mb-1 px-2 py-0.5 rounded bg-slate-100 border">
+                <span
+                  key={f.id}
+                  className="inline-block mr-2 mb-1 px-2 py-0.5 rounded bg-slate-100 border"
+                >
                   {f.name}: <b>{f.count}</b>
                 </span>
               ))}
@@ -969,7 +1458,9 @@ function SpecialDayPage() {
 
       {skipped.length > 0 && (
         <Card className="no-print p-4 mb-4 border-amber-200 bg-amber-50">
-          <div className="font-semibold text-amber-900 mb-2">Unfilled Slots ({skipped.length})</div>
+          <div className="font-semibold text-amber-900 mb-2">
+            Unfilled Slots ({skipped.length})
+          </div>
           <table className="w-full text-xs bg-white rounded border">
             <thead className="text-slate-500 bg-slate-50">
               <tr>
@@ -994,11 +1485,26 @@ function SpecialDayPage() {
           <div className="font-semibold mb-2">Saved Special-Day Timetables</div>
           <ul className="text-sm divide-y">
             {specials.items.map((t) => (
-              <li key={t.id} className="flex items-center justify-between py-1.5 gap-2">
-                <span>{t.name} <span className="text-xs text-slate-400">({t.entries?.length || 0} lectures)</span></span>
+              <li
+                key={t.id}
+                className="flex items-center justify-between py-1.5 gap-2"
+              >
+                <span>
+                  {t.name}{" "}
+                  <span className="text-xs text-slate-400">
+                    ({t.entries?.length || 0} lectures)
+                  </span>
+                </span>
                 <div className="flex gap-2">
-                  <Button variant="secondary" onClick={() => loadSaved(t)}>Load</Button>
-                  <Button variant="danger" onClick={() => specials.remove(t.id)}>Delete</Button>
+                  <Button variant="secondary" onClick={() => loadSaved(t)}>
+                    Load
+                  </Button>
+                  <Button
+                    variant="danger"
+                    onClick={() => specials.remove(t.id)}
+                  >
+                    Delete
+                  </Button>
                 </div>
               </li>
             ))}
@@ -1010,40 +1516,91 @@ function SpecialDayPage() {
       <Modal
         open={!!editModal}
         onClose={() => setEditModal(null)}
-        title={editModal ? `Edit Slot — ${toHM(editModal.slot.start)}–${toHM(editModal.slot.end)}` : "Edit Slot"}
+        title={
+          editModal
+            ? `Edit Slot — ${toHM(editModal.slot.start)}–${toHM(editModal.slot.end)}`
+            : "Edit Slot"
+        }
         footer={
           <div className="flex justify-between w-full">
             <div>
-              {editModal?.entry && <Button variant="danger" onClick={deleteCellEntry}>Remove</Button>}
+              {editModal?.entry && (
+                <Button variant="danger" onClick={deleteCellEntry}>
+                  Remove
+                </Button>
+              )}
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" onClick={() => setEditModal(null)}>Cancel</Button>
-              <Button onClick={saveCellEdit} disabled={!editSubj || !editFac || !editRoom}>Save</Button>
+              <Button variant="secondary" onClick={() => setEditModal(null)}>
+                Cancel
+              </Button>
+              <Button
+                onClick={saveCellEdit}
+                disabled={!editSubj || !editFac || !editRoom}
+              >
+                Save
+              </Button>
             </div>
           </div>
         }
       >
         {editModal && (
           <div className="grid grid-cols-2 gap-3">
-            <Select label="Subject" value={editSubj} onChange={(e) => setEditSubj(e.target.value)}>
+            <Select
+              label="Subject"
+              value={editSubj}
+              onChange={(e) => setEditSubj(e.target.value)}
+            >
               <option value="">Select…</option>
               <option value={GENERAL_PROXY_SUBJECT_ID}>General Proxy</option>
-              {subjects.items.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              {subjects.items.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
             </Select>
-            <Select label="Faculty" value={editFac} onChange={(e) => setEditFac(e.target.value)}>
+            <Select
+              label="Faculty"
+              value={editFac}
+              onChange={(e) => setEditFac(e.target.value)}
+            >
               <option value="">Select…</option>
-              {faculties.items.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+              {faculties.items.map((f) => (
+                <option key={f.id} value={f.id}>
+                  {f.name}
+                </option>
+              ))}
             </Select>
-            <Select label="Room" value={editRoom} onChange={(e) => setEditRoom(e.target.value)}>
+            <Select
+              label="Room"
+              value={editRoom}
+              onChange={(e) => setEditRoom(e.target.value)}
+            >
               <option value="">Select…</option>
-              {rooms.items.map((r) => <option key={r.id} value={r.id}>{r.name} ({r.type})</option>)}
+              {rooms.items.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name} ({r.type})
+                </option>
+              ))}
             </Select>
-            <Select label="Group / Scope" value={editSubGroup} onChange={(e) => setEditSubGroup(e.target.value)}>
+            <Select
+              label="Group / Scope"
+              value={editSubGroup}
+              onChange={(e) => setEditSubGroup(e.target.value)}
+            >
               <option value="">Entire Division</option>
-              {availableGroups.map((g) => <option key={g} value={g}>{g}</option>)}
+              {availableGroups.map((g) => (
+                <option key={g} value={g}>
+                  {g}
+                </option>
+              ))}
             </Select>
             <label className="flex items-center gap-2 text-sm col-span-2">
-              <input type="checkbox" checked={editIsLab} onChange={(e) => setEditIsLab(e.target.checked)} />
+              <input
+                type="checkbox"
+                checked={editIsLab}
+                onChange={(e) => setEditIsLab(e.target.checked)}
+              />
               Practical / Lab
             </label>
           </div>

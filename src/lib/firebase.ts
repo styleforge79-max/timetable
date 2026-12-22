@@ -1,17 +1,10 @@
-// Firebase config — replace placeholders with your project credentials.
-// Compatible with Firebase Hosting.
+// Firebase SDK initialization is isolated from the lightweight config module
+// and loaded only when cloud mode actually needs it.
 import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import { getFirestore, type Firestore } from "firebase/firestore";
+import { firebaseConfig, isFirebaseConfigured } from "./firebaseConfig";
 
-export const firebaseConfig = {
-  apiKey: "AIzaSyDCyKApczgkrjiOC0J6sxk_LhUK61l9li0",
-  authDomain: "timetable-86c1f.firebaseapp.com",
-  projectId: "timetable-86c1f",
-  storageBucket: "timetable-86c1f.firebasestorage.app",
-  messagingSenderId: "587548242822",
-  appId: "1:587548242822:web:1fab608baca16b86b8b207",
-  measurementId: "G-NNQHR115B7",
-};
+export { firebaseConfig, isFirebaseConfigured } from "./firebaseConfig";
 
 let app: FirebaseApp | null = null;
 let dbInstance: Firestore | null = null;
@@ -29,8 +22,4 @@ export function getFirebaseApp(): FirebaseApp {
 export function db(): Firestore {
   if (!dbInstance) dbInstance = getFirestore(getFirebaseApp());
   return dbInstance;
-}
-
-export function isFirebaseConfigured(): boolean {
-  return !!firebaseConfig.apiKey && !firebaseConfig.apiKey.startsWith("YOUR_");
 }

@@ -7,19 +7,36 @@
  *   never blocks a later-slot regular lecture.
  * - Scarcity-first (MRV) ordering so divisions/groups with fewer available
  *   teachers get allocated before abundant ones.
- * - Two-phase atomic parallel split (Normal BCA + BCA/AI / BCA/CS) so half a
+ * - Two-phase atomic parallel split across configured groups so half a
  *   division is never left idle and Group 1 never steals Group 2's teacher.
  * - Strict same-batch clubbing (FY with FY, SY with SY, TY with TY ONLY).
  * - Room-availability pre-check in Pass 1 & Pass 2 to prevent infinite loops
  *   when rooms are blocked.
  */
-import type { Batch, Day, Division, Faculty, Room, Subject, TimetableEntry } from "./types";
+import type {
+  Batch,
+  Day,
+  Division,
+  Faculty,
+  LabReservationRule,
+  Room,
+  Subject,
+  TimetableEntry,
+} from "./types";
 import type { SlotDef } from "./scheduler";
-import { buildNeeds, needDivisionName, needGroup, toHM, toMin, type LectureNeed } from "./scheduler";
-import { isRoomEligible, lab3Exists, orderRooms } from "./roomRules";
+import {
+  buildNeeds,
+  needDivisionName,
+  needGroup,
+  toHM,
+  toMin,
+  type LectureNeed,
+} from "./scheduler";
+import { hasReservedLab, isRoomEligible, orderRooms } from "./roomRules";
 
 export const GENERAL_PROXY_SUBJECT_ID = "__GENERAL_PROXY__";
-export const isGeneralProxySubject = (subjectId?: string) => subjectId === GENERAL_PROXY_SUBJECT_ID;
+export const isGeneralProxySubject = (subjectId?: string) =>
+  subjectId === GENERAL_PROXY_SUBJECT_ID;
 
 const MAX_FAC_PER_DIV_PROXY = 2;
 
@@ -42,6 +59,7 @@ export interface SpecialDayInput {
   faculties: Faculty[];
   rooms: Room[];
   batches: Batch[];
+  labReservationRules?: LabReservationRule[];
   sessions: SpecialDaySession[];
   respectAvailability: boolean;
   maxPerFaculty?: number;
@@ -56,7 +74,7 @@ export interface SpecialDayInput {
   allowGeneralProxy?: boolean;
   /** If no faculty is free, allow clubbing this division with another division of the SAME year/batch (default false). */
   allowClubbing?: boolean;
-  /** Schedule parallel bifurcated lectures (Normal BCA + BCA/AI / BCA/CS) alongside common lectures. */
+  /** Schedule each configured group alongside common whole-division lectures. */
   bifurcateGroups?: boolean;
 }
 
@@ -78,7 +96,10 @@ export interface SpecialDayResult {
   entryMeta: Record<string, SpecialDayEntryMeta>;
 }
 
-interface Busy { start: number; end: number }
+interface Busy {
+  start: number;
+  end: number;
+}
 const overlaps = (a: Busy, b: Busy) => a.start < b.end && b.start < a.end;
 
 const push = (m: Map<string, Busy[]>, key: string, slot: Busy) => {
@@ -94,7 +115,9 @@ function regularAvailableAt(f: Faculty, day: Day, slot: Busy) {
   if (!windows.length) return false;
   const forDay = windows.filter((w) => w.day === day);
   const pool = forDay.length ? forDay : windows;
-  return pool.some((w) => toMin(w.start) <= slot.start && toMin(w.end) >= slot.end);
+  return pool.some(
+    (w) => toMin(w.start) <= slot.start && toMin(w.end) >= slot.end,
+  );
 }
 
 export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
@@ -117,9 +140,14 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
 
   const blockedRooms = new Set(input.blockedRoomIds || []);
   const activeRooms = rooms.filter((r) => !blockedRooms.has(r.id));
-  const lab3 = lab3Exists(activeRooms);
+  const reservedLabExists = hasReservedLab(
+    activeRooms,
+    input.labReservationRules,
+  );
 
-  const legacyFacSet = input.facultyIds?.length ? new Set(input.facultyIds) : null;
+  const legacyFacSet = input.facultyIds?.length
+    ? new Set(input.facultyIds)
+    : null;
   const classFilter = input.classKeys?.length ? new Set(input.classKeys) : null;
 
   const facBusy = new Map<string, Busy[]>();
@@ -147,13 +175,20 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     groupFacultyIds: Map<string, Set<string>>;
   }
 
-  const sessionFor = (divisionShift?: string): SpecialDaySession | undefined => {
+  const sessionFor = (
+    divisionShift?: string,
+  ): SpecialDaySession | undefined => {
     const wanted = divisionShift === "Afternoon" ? "Afternoon" : "Morning";
-    return sessions.find((s) => s.name === wanted && s.slots.length) || sessions.find((s) => s.slots.length);
+    return (
+      sessions.find((s) => s.name === wanted && s.slots.length) ||
+      sessions.find((s) => s.slots.length)
+    );
   };
 
   // Deduplicate by (subject + faculty + isLab + subGroup) so parallel groups are preserved
-  const allNeeds = buildNeeds(subjects, faculties).filter((n) => !(skipLabs && n.isLab));
+  const allNeeds = buildNeeds(subjects, faculties).filter(
+    (n) => !(skipLabs && n.isLab),
+  );
   const needsByDiv = new Map<string, LectureNeed[]>();
   for (const n of allNeeds) {
     const key = `${n.subject.batchId}::${needDivisionName(n)}`;
@@ -188,17 +223,25 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
         return (x.isLab ? 1 : 0) - (y.isLab ? 1 : 0);
       });
 
-      const subGroups = Array.from(new Set(divNeeds.map((n) => needGroup(n)).filter(Boolean)));
+      const subGroups = Array.from(
+        new Set(divNeeds.map((n) => needGroup(n)).filter(Boolean)),
+      );
       const isSplit = subGroups.length >= 2;
 
       const commonFacultyIds = new Set(
-        (isSplit ? divNeeds.filter((n) => !needGroup(n)) : divNeeds).map((n) => n.facultyId),
+        (isSplit ? divNeeds.filter((n) => !needGroup(n)) : divNeeds).map(
+          (n) => n.facultyId,
+        ),
       );
       const groupFacultyIds = new Map<string, Set<string>>();
       for (const grp of subGroups) {
         groupFacultyIds.set(
           grp,
-          new Set(divNeeds.filter((n) => needGroup(n) === grp).map((n) => n.facultyId)),
+          new Set(
+            divNeeds
+              .filter((n) => needGroup(n) === grp)
+              .map((n) => n.facultyId),
+          ),
         );
       }
 
@@ -222,7 +265,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
   const allSlotsUnion: SlotDef[] = [];
   for (const s of sessions) {
     for (const sl of s.slots) {
-      if (!allSlotsUnion.some((x) => x.start === sl.start && x.end === sl.end)) {
+      if (
+        !allSlotsUnion.some((x) => x.start === sl.start && x.end === sl.end)
+      ) {
         allSlotsUnion.push(sl);
       }
     }
@@ -253,10 +298,12 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     if (excludeFacIds?.has(f.id)) return false;
     if (!isFacultyAllowedAt(f, slot)) return false;
     if (isBusy(facBusy, f.id, slot)) return false;
-    if (maxPerFaculty > 0 && (facCount.get(f.id) || 0) >= maxPerFaculty) return false;
+    if (maxPerFaculty > 0 && (facCount.get(f.id) || 0) >= maxPerFaculty)
+      return false;
     if (
       divKeyForProxyCap &&
-      (facDivCount.get(`${f.id}::${divKeyForProxyCap}`) || 0) >= MAX_FAC_PER_DIV_PROXY
+      (facDivCount.get(`${f.id}::${divKeyForProxyCap}`) || 0) >=
+        MAX_FAC_PER_DIV_PROXY
     ) {
       return false;
     }
@@ -264,7 +311,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
   };
 
   const remainingWindowSlots = (f: Faculty, fromStart: number) =>
-    allSlotsUnion.filter((s) => s.start >= fromStart && isFacultyAllowedAt(f, s)).length;
+    allSlotsUnion.filter(
+      (s) => s.start >= fromStart && isFacultyAllowedAt(f, s),
+    ).length;
 
   const sortFacultiesSmart = (list: Faculty[], slot: Busy, divKey?: string) =>
     [...list].sort((a, b) => {
@@ -290,7 +339,8 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     group = "",
     excludeRoomIds?: Set<string>,
   ): Room | undefined => {
-    const freeCheck = (r: Room) => !excludeRoomIds?.has(r.id) && !isBusy(roomBusy, r.id, slot);
+    const freeCheck = (r: Room) =>
+      !excludeRoomIds?.has(r.id) && !isBusy(roomBusy, r.id, slot);
     if (subj) {
       const eligible = orderRooms(
         activeRooms.filter((r) =>
@@ -303,7 +353,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
             isLab,
             day,
             slot,
-            lab3Exists: lab3,
+            lab3Exists: reservedLabExists,
+            labReservationRules: input.labReservationRules,
+            minimumCapacity: t.div?.studentCount,
           }),
         ),
         isLab ? undefined : t.div?.roomId,
@@ -314,7 +366,12 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
 
     if (!isLab) {
       const fallback = orderRooms(
-        activeRooms.filter((r) => r.type !== "Computer Lab"),
+        activeRooms.filter(
+          (r) =>
+            r.type === "Lecture Room" &&
+            (t.div?.studentCount === undefined ||
+              (r.capacity !== undefined && r.capacity >= t.div.studentCount)),
+        ),
         t.div?.roomId,
       );
       return fallback.find(freeCheck);
@@ -377,7 +434,11 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     if (subj) incSubjCount(t.key, subGroup, subj.id);
   };
 
-  const pickFacultyOwnNeed = (t: TargetDiv, facId: string, group = ""): LectureNeed | undefined => {
+  const pickFacultyOwnNeed = (
+    t: TargetDiv,
+    facId: string,
+    group = "",
+  ): LectureNeed | undefined => {
     const scopeNeeds = group
       ? t.needs.filter((n) => n.facultyId === facId && needGroup(n) === group)
       : t.subGroups.length >= 2
@@ -388,7 +449,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     return [...scopeNeeds].sort((a, b) => {
       const labDiff = (a.isLab ? 1 : 0) - (b.isLab ? 1 : 0);
       if (labDiff !== 0) return labDiff;
-      const cDiff = getSubjCount(t.key, group, a.subject.id) - getSubjCount(t.key, group, b.subject.id);
+      const cDiff =
+        getSubjCount(t.key, group, a.subject.id) -
+        getSubjCount(t.key, group, b.subject.id);
       if (cDiff !== 0) return cDiff;
       return a.subject.name.localeCompare(b.subject.name);
     })[0];
@@ -433,7 +496,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
       p1Pool.sort((a, b) => {
         const fa = faculties.find((f) => f.id === a.facultyId)!;
         const fb = faculties.find((f) => f.id === b.facultyId)!;
-        const remDiff = remainingWindowSlots(fa, slot.start) - remainingWindowSlots(fb, slot.start);
+        const remDiff =
+          remainingWindowSlots(fa, slot.start) -
+          remainingWindowSlots(fb, slot.start);
         if (remDiff !== 0) return remDiff;
         return (facCount.get(fa.id) || 0) - (facCount.get(fb.id) || 0);
       });
@@ -442,7 +507,14 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
         const fac = faculties.find((f) => f.id === n.facultyId)!;
         const room = pickRoom(t, n.subject, n.isLab, slot, grp, tempRoom);
         if (room) {
-          matched.set(grp, { group: grp, subj: n.subject, fac, room, isLab: n.isLab, meta: { tag: "Regular" } });
+          matched.set(grp, {
+            group: grp,
+            subj: n.subject,
+            fac,
+            room,
+            isLab: n.isLab,
+            meta: { tag: "Regular" },
+          });
           tempFac.add(fac.id);
           tempRoom.add(room.id);
           break;
@@ -456,7 +528,10 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
         if (matched.has(grp)) continue;
         const grpFacSet = t.groupFacultyIds.get(grp) || new Set<string>();
         const freeGrpFacs = sortFacultiesSmart(
-          faculties.filter((f) => grpFacSet.has(f.id) && isFacultyFree(f, slot, tempFac, t.key)),
+          faculties.filter(
+            (f) =>
+              grpFacSet.has(f.id) && isFacultyFree(f, slot, tempFac, t.key),
+          ),
           slot,
           t.key,
         );
@@ -482,7 +557,12 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     }
 
     // Phase B: General Proxy — ONLY if at least 1 group got a real teacher (never 2 General Proxies)
-    if (maxTier === "general" && allowGeneralProxy && matched.size > 0 && matched.size < t.subGroups.length) {
+    if (
+      maxTier === "general" &&
+      allowGeneralProxy &&
+      matched.size > 0 &&
+      matched.size < t.subGroups.length
+    ) {
       for (const grp of t.subGroups) {
         if (matched.has(grp)) continue;
         const freeAny = sortFacultiesSmart(
@@ -515,13 +595,28 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
 
   const commitSplit = (t: TargetDiv, slot: Busy, picks: PlannedGroupPick[]) => {
     picks.forEach((p, idx) =>
-      recordPlacement(t, p.subj, p.fac, p.room, p.isLab, slot, p.meta, false, p.group, idx === picks.length - 1),
+      recordPlacement(
+        t,
+        p.subj,
+        p.fac,
+        p.room,
+        p.isLab,
+        slot,
+        p.meta,
+        false,
+        p.group,
+        idx === picks.length - 1,
+      ),
     );
     splitSlotsByDiv.set(t.key, (splitSlotsByDiv.get(t.key) || 0) + 1);
   };
 
-  const getRegularCommonCandidates = (t: TargetDiv, slot: Busy): LectureNeed[] => {
-    const baseNeeds = t.subGroups.length >= 2 ? t.needs.filter((n) => !needGroup(n)) : t.needs;
+  const getRegularCommonCandidates = (
+    t: TargetDiv,
+    slot: Busy,
+  ): LectureNeed[] => {
+    const baseNeeds =
+      t.subGroups.length >= 2 ? t.needs.filter((n) => !needGroup(n)) : t.needs;
     return baseNeeds
       .filter((n) => {
         if (getSubjCount(t.key, needGroup(n), n.subject.id) > 0) return false;
@@ -531,7 +626,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
       .sort((a, b) => {
         const fa = faculties.find((f) => f.id === a.facultyId)!;
         const fb = faculties.find((f) => f.id === b.facultyId)!;
-        const remDiff = remainingWindowSlots(fa, slot.start) - remainingWindowSlots(fb, slot.start);
+        const remDiff =
+          remainingWindowSlots(fa, slot.start) -
+          remainingWindowSlots(fb, slot.start);
         if (remDiff !== 0) return remDiff;
         return (facCount.get(fa.id) || 0) - (facCount.get(fb.id) || 0);
       });
@@ -560,7 +657,8 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     }
   }
 
-  const openTasks = () => allTasks.filter(({ t, slot }) => !isBusy(divBusy, t.key, slot));
+  const openTasks = () =>
+    allTasks.filter(({ t, slot }) => !isBusy(divBusy, t.key, slot));
 
   // =========================================================================
   // GLOBAL PASS 1: ALL REGULAR LECTURES ACROSS THE WHOLE DAY (Scarcity-First)
@@ -579,9 +677,10 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
       const commonOpts = getRegularCommonCandidates(t, slot).filter(
         (n) => !!pickRoom(t, n.subject, n.isLab, slot, needGroup(n)),
       );
-      const splitPlan = bifurcateGroups && t.subGroups.length >= 2
-        ? tryPlanParallelSplit(t, slot, "regular")
-        : null;
+      const splitPlan =
+        bifurcateGroups && t.subGroups.length >= 2
+          ? tryPlanParallelSplit(t, slot, "regular")
+          : null;
       const optionCount = commonOpts.length + (splitPlan ? 1 : 0);
       if (optionCount > 0) {
         candidates.push({ task, commonOpts, splitPlan, optionCount });
@@ -593,7 +692,8 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     // Pick the most constrained (target, slot) first so scarce divisions never lose teachers
     candidates.sort((a, b) => {
       if (a.optionCount !== b.optionCount) return a.optionCount - b.optionCount;
-      const facDiff = a.task.t.allRegularFacultyIds.size - b.task.t.allRegularFacultyIds.size;
+      const facDiff =
+        a.task.t.allRegularFacultyIds.size - b.task.t.allRegularFacultyIds.size;
       if (facDiff !== 0) return facDiff;
       return a.task.slot.start - b.task.slot.start;
     });
@@ -609,7 +709,17 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
         const fac = faculties.find((f) => f.id === n.facultyId)!;
         const room = pickRoom(t, n.subject, n.isLab, slot, needGroup(n));
         if (room) {
-          recordPlacement(t, n.subject, fac, room, n.isLab, slot, { tag: "Regular" }, false, needGroup(n));
+          recordPlacement(
+            t,
+            n.subject,
+            fac,
+            room,
+            n.isLab,
+            slot,
+            { tag: "Regular" },
+            false,
+            needGroup(n),
+          );
           commonSlotsByDiv.set(t.key, commonCnt + 1);
           return true;
         }
@@ -618,7 +728,8 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     };
 
     let placed = false;
-    const wantSplitFirst = !!best.splitPlan && (!hasCommonNeeds || splitCnt <= commonCnt);
+    const wantSplitFirst =
+      !!best.splitPlan && (!hasCommonNeeds || splitCnt <= commonCnt);
     if (wantSplitFirst && best.splitPlan) {
       commitSplit(t, slot, best.splitPlan);
       placed = true;
@@ -646,12 +757,17 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
 
       for (const task of openTasks()) {
         const { t, slot } = task;
-        const splitPlan = bifurcateGroups && t.subGroups.length >= 2
-          ? tryPlanParallelSplit(t, slot, "class")
-          : null;
+        const splitPlan =
+          bifurcateGroups && t.subGroups.length >= 2
+            ? tryPlanParallelSplit(t, slot, "class")
+            : null;
         const commonFacs = sortFacultiesSmart(
           faculties.filter((f) => {
-            if (!t.commonFacultyIds.has(f.id) || !isFacultyFree(f, slot, undefined, t.key)) return false;
+            if (
+              !t.commonFacultyIds.has(f.id) ||
+              !isFacultyFree(f, slot, undefined, t.key)
+            )
+              return false;
             const own = pickFacultyOwnNeed(t, f.id, "");
             return !!own && !!pickRoom(t, own.subject, false, slot);
           }),
@@ -667,7 +783,8 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
       if (!candidates.length) break;
 
       candidates.sort((a, b) => {
-        if (a.optionCount !== b.optionCount) return a.optionCount - b.optionCount;
+        if (a.optionCount !== b.optionCount)
+          return a.optionCount - b.optionCount;
         return a.task.slot.start - b.task.slot.start;
       });
 
@@ -705,7 +822,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
   // GLOBAL PASS 3: GENERAL PROXY (OPT-IN — Any Free Faculty, No Fake Subject)
   // =========================================================================
   if (allowGeneralProxy) {
-    for (const { t, slot } of openTasks().sort((a, b) => a.slot.start - b.slot.start)) {
+    for (const { t, slot } of openTasks().sort(
+      (a, b) => a.slot.start - b.slot.start,
+    )) {
       if (bifurcateGroups && t.subGroups.length >= 2) {
         const picks = tryPlanParallelSplit(t, slot, "general");
         if (picks) {
@@ -736,7 +855,9 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
   // =========================================================================
   // GLOBAL PASS 4: SAME-BATCH CLUBBING ONLY (FY-FY, SY-SY, TY-TY ONLY!)
   // =========================================================================
-  for (const { t, slot } of openTasks().sort((a, b) => a.slot.start - b.slot.start)) {
+  for (const { t, slot } of openTasks().sort(
+    (a, b) => a.slot.start - b.slot.start,
+  )) {
     let clubbed = false;
     if (allowClubbing) {
       const sameBatchHosts = entries.filter(
@@ -765,7 +886,10 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
             hostRoom,
             false,
             slot,
-            { tag: "Clubbed", note: `Combined with ${hostLabel} in ${hostRoom.name}` },
+            {
+              tag: "Clubbed",
+              note: `Combined with ${hostLabel} in ${hostRoom.name}`,
+            },
             true,
           );
           clubbedCountByRoomSlot.set(rk, already + 1);
@@ -776,9 +900,13 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     }
 
     if (!clubbed) {
-      const anyFreeFacForDiv = faculties.some((f) => isFacultyFree(f, slot, undefined, t.key));
+      const anyFreeFacForDiv = faculties.some((f) =>
+        isFacultyFree(f, slot, undefined, t.key),
+      );
       const anyFreeFacOverall = faculties.some((f) => isFacultyFree(f, slot));
-      const anyFreeRoom = activeRooms.some((r) => r.type !== "Computer Lab" && !isBusy(roomBusy, r.id, slot));
+      const anyFreeRoom = activeRooms.some(
+        (r) => r.type !== "Computer Lab" && !isBusy(roomBusy, r.id, slot),
+      );
       let reason = `Slot ${toHM(slot.start)}–${toHM(slot.end)}: `;
       if (!anyFreeFacOverall) {
         reason += allowClubbing
@@ -789,9 +917,11 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
       } else if (!anyFreeRoom) {
         reason += "No free classroom available (check blocked rooms).";
       } else if (!allowClassProxy && !allowGeneralProxy) {
-        reason += "No regular subject faculty free (enable Class Proxy or General Proxy if approved).";
+        reason +=
+          "No regular subject faculty free (enable Class Proxy or General Proxy if approved).";
       } else if (!allowGeneralProxy) {
-        reason += "No same-class faculty free (enable General Proxy to use other free faculty).";
+        reason +=
+          "No same-class faculty free (enable General Proxy to use other free faculty).";
       } else {
         reason += "Could not match subject, faculty, and room.";
       }
@@ -819,7 +949,8 @@ export function buildSessionSlots(
   breakAfter = 0,
   breakMins = 0,
 ): SlotDef[] {
-  const s = toMin(start), e = toMin(end);
+  const s = toMin(start),
+    e = toMin(end);
   const n = Math.max(0, Math.floor(count));
   if (!n || e <= s) return [];
   const hasBreak = breakAfter > 0 && breakAfter < n && breakMins > 0;
