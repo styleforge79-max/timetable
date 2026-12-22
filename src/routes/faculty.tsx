@@ -29,6 +29,7 @@ export const Route = createFileRoute("/faculty")({
 });
 
 const today = () => new Date().toISOString().slice(0, 10);
+const currentWeekday = (): Day => DAYS[(new Date().getDay() + 6) % 7];
 
 function FacultyWorkspacePage() {
   const workspace = useTenant();
@@ -52,6 +53,9 @@ function FacultyWorkspacePage() {
   const [preferenceTheory, setPreferenceTheory] = useState(0);
   const [preferencePractical, setPreferencePractical] = useState(0);
   const [previewFacultyId, setPreviewFacultyId] = useState("");
+  const [selectedTimetableDay, setSelectedTimetableDay] =
+    useState<Day>(currentWeekday);
+  const [showWholeWeek, setShowWholeWeek] = useState(false);
   const [day, setDay] = useState<Day>("Mon");
   const [start, setStart] = useState("08:00");
   const [end, setEnd] = useState("16:00");
@@ -100,6 +104,9 @@ function FacultyWorkspacePage() {
         ),
     [visibleSchedules, activeFacultyId],
   );
+  const visibleTimetableLectures = showWholeWeek
+    ? lectures
+    : lectures.filter((lecture) => lecture.day === selectedTimetableDay);
   const ownRequests = requestsCollection.items
     .filter((request) => request.facultyId === activeFacultyId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -469,10 +476,57 @@ function FacultyWorkspacePage() {
             )}
 
             <Card className="mb-5 p-5">
-              <h2 className="mb-3 font-semibold">My timetable</h2>
-              {lectures.length ? (
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-semibold">My timetable</h2>
+                  <p className="text-xs text-slate-500">
+                    {showWholeWeek
+                      ? "Showing the whole week"
+                      : `Showing ${selectedTimetableDay}`}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!showWholeWeek && (
+                    <div className="flex flex-wrap gap-1">
+                      {DAYS.map((weekday) => (
+                        <button
+                          key={weekday}
+                          type="button"
+                          aria-pressed={selectedTimetableDay === weekday}
+                          onClick={() => setSelectedTimetableDay(weekday)}
+                          className={`rounded-md px-2.5 py-1.5 text-xs font-medium ${
+                            selectedTimetableDay === weekday
+                              ? "bg-indigo-600 text-white"
+                              : "border bg-white text-slate-600 hover:bg-slate-50"
+                          }`}
+                        >
+                          {weekday}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setShowWholeWeek((value) => !value)}
+                    className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
+                  >
+                    {showWholeWeek ? "Show one day" : "View whole week"}
+                  </button>
+                </div>
+              </div>
+              {!lectures.length ? (
+                <p className="text-sm text-slate-500">
+                  No timetable has been shared with this faculty yet. Ask the
+                  administrator to save the latest timetable.
+                </p>
+              ) : !visibleTimetableLectures.length ? (
+                <p className="text-sm text-slate-500">
+                  No classes are scheduled for {selectedTimetableDay}. Choose
+                  another day or view the whole week.
+                </p>
+              ) : (
                 <div className="space-y-2">
-                  {lectures.map((lecture) => (
+                  {visibleTimetableLectures.map((lecture) => (
                     <div
                       key={`${lecture.timetableName}-${lecture.id}`}
                       className="grid gap-1 rounded-lg border bg-white p-3 sm:grid-cols-[5rem_8rem_1fr_1fr] sm:items-center"
@@ -494,11 +548,6 @@ function FacultyWorkspacePage() {
                     </div>
                   ))}
                 </div>
-              ) : (
-                <p className="text-sm text-slate-500">
-                  No timetable has been shared with this faculty yet. Ask the
-                  administrator to save the latest timetable.
-                </p>
               )}
             </Card>
 
