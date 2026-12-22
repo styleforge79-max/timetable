@@ -246,13 +246,6 @@ function WorkspaceAccess() {
                 >
                   Resend verification email
                 </button>
-                <button
-                  type="button"
-                  onClick={() => void workspace.signOut()}
-                  className="ml-4 mt-2 font-semibold underline"
-                >
-                  Sign out
-                </button>
               </div>
             )}
             {!inviteCode && (
@@ -397,6 +390,27 @@ function WorkspaceAccess() {
             {error}
           </div>
         )}
+        {workspace.user && workspace.status !== "loading" && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setFormError("");
+              void workspace
+                .signOut()
+                .catch((cause) =>
+                  setFormError(
+                    cause instanceof Error
+                      ? cause.message
+                      : "Could not sign out.",
+                  ),
+                );
+            }}
+            className="mt-4 w-full rounded-md border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            Sign out and return to login
+          </button>
+        )}
         <p className="mt-6 border-t pt-4 text-xs leading-relaxed text-slate-500">
           Local development preview does not require an account and stores data
           in this browser only.
@@ -491,7 +505,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             onClick={() => void workspace.signOut()}
             className="mt-4 rounded-md bg-slate-900 px-4 py-2 text-sm text-white"
           >
-            Sign out
+            Sign out · Back to login
           </button>
         </section>
       </main>
@@ -595,7 +609,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 onClick={() => void workspace.signOut()}
                 className="mt-2 rounded border border-slate-600 px-2 py-1 hover:bg-slate-800"
               >
-                Sign out
+                Sign out · Back to login
               </button>
             </>
           )}

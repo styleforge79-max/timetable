@@ -7,7 +7,6 @@ import {
 } from "react";
 import {
   createUserWithEmailAndPassword,
-  getAuth,
   onAuthStateChanged,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -26,7 +25,7 @@ import {
   updateDoc,
   writeBatch,
 } from "firebase/firestore";
-import { db, getFirebaseApp, isFirebaseConfigured } from "./firebase";
+import { auth, db, isFirebaseConfigured } from "./firebase";
 import type { InstitutionType } from "./types";
 import {
   TenantContext,
@@ -59,8 +58,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     let active = true;
     let unsubscribeMember = () => {};
     const firestore = db();
-    const auth = getAuth(getFirebaseApp());
-    const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+    const unsubscribe = onAuthStateChanged(auth(), async (nextUser) => {
       unsubscribeMember();
       unsubscribeMember = () => {};
       if (!active) return;
@@ -104,7 +102,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
         }
         const profile = profileSnap.data();
         const rememberedTenantId = isSuperAdmin
-          ? window.localStorage.getItem(`platformWorkspace:${nextUser.uid}`)
+          ? window.sessionStorage.getItem(`platformWorkspace:${nextUser.uid}`)
           : null;
         const activeTenantId =
           rememberedTenantId &&
@@ -216,17 +214,13 @@ export function TenantProvider({ children }: { children: ReactNode }) {
 
   const signIn = useCallback(async (email: string, password: string) => {
     setError("");
-    await signInWithEmailAndPassword(
-      getAuth(getFirebaseApp()),
-      email,
-      password,
-    );
+    await signInWithEmailAndPassword(auth(), email, password);
   }, []);
 
   const register = useCallback(async (email: string, password: string) => {
     setError("");
     const credential = await createUserWithEmailAndPassword(
-      getAuth(getFirebaseApp()),
+      auth(),
       email,
       password,
     );
@@ -240,7 +234,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
 
   const sendPasswordReset = useCallback(async (email: string) => {
     if (!email.trim()) throw new Error("Enter your email address first.");
-    await sendPasswordResetEmail(getAuth(getFirebaseApp()), email.trim());
+    await sendPasswordResetEmail(auth(), email.trim());
   }, []);
 
   const createWorkspace = useCallback(
@@ -287,7 +281,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       };
       if (isPlatformAdmin) {
         setPlatformTenants((current) => [...current, createdTenant]);
-        window.localStorage.setItem(
+        window.sessionStorage.setItem(
           `platformWorkspace:${user.uid}`,
           workspaceRef.id,
         );
@@ -378,7 +372,10 @@ export function TenantProvider({ children }: { children: ReactNode }) {
       const selected = platformTenants.find((item) => item.id === tenantId);
       if (!selected) throw new Error("College workspace was not found.");
       if (user?.uid)
-        window.localStorage.setItem(`platformWorkspace:${user.uid}`, tenantId);
+        window.sessionStorage.setItem(
+          `platformWorkspace:${user.uid}`,
+          tenantId,
+        );
       setTenant({ ...selected, role: "admin" });
       setStatus("ready");
       setError("");
@@ -421,7 +418,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
   );
 
   const signOut = useCallback(async () => {
-    if (cloudEnabled) await firebaseSignOut(getAuth(getFirebaseApp()));
+    if (cloudEnabled) await firebaseSignOut(auth());
   }, [cloudEnabled]);
 
   const value = useMemo<TenantContextValue>(

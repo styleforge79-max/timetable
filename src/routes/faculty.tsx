@@ -241,21 +241,34 @@ function FacultyWorkspacePage() {
           title="Faculty workspace"
           subtitle={`${workspace.tenant?.name || "Institution"} · Your timetable, availability and leave requests`}
           actions={
-            workspace.tenant?.canManageProxy ? (
-              <Link
-                to="/proxy-review"
-                className="rounded-md border bg-white px-3 py-2 text-sm"
-              >
-                Review proxy plans
-              </Link>
-            ) : workspace.tenant?.role === "admin" ? (
-              <Link
-                to="/faculties"
-                className="rounded-md border bg-white px-3 py-2 text-sm"
-              >
-                Back to administration
-              </Link>
-            ) : undefined
+            <div className="flex flex-wrap gap-2">
+              {workspace.tenant?.canManageProxy && (
+                <Link
+                  to="/proxy-review"
+                  className="rounded-md border bg-white px-3 py-2 text-sm"
+                >
+                  Review proxy plans
+                </Link>
+              )}
+              {(workspace.tenant?.role === "admin" ||
+                workspace.tenant?.canManageTimetable) && (
+                <Link
+                  to="/"
+                  className="rounded-md border bg-white px-3 py-2 text-sm"
+                >
+                  Back to college dashboard
+                </Link>
+              )}
+              {workspace.mode === "cloud" && (
+                <button
+                  type="button"
+                  onClick={() => void workspace.signOut()}
+                  className="rounded-md bg-slate-900 px-3 py-2 text-sm text-white"
+                >
+                  Sign out · Back to login
+                </button>
+              )}
+            </div>
           }
         />
 
