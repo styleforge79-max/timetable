@@ -9,6 +9,7 @@ export interface TenantProfile {
   academicYear?: string;
   role: "admin" | "faculty";
   facultyId?: string;
+  canManageProxy?: boolean;
 }
 
 export interface TenantContextValue {

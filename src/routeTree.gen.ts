@@ -15,6 +15,7 @@ import { Route as FacultiesRouteImport } from './routes/faculties'
 import { Route as FacultyRouteImport } from './routes/faculty'
 import { Route as ManualRouteImport } from './routes/manual'
 import { Route as ProxyRouteImport } from './routes/proxy'
+import { Route as ProxyReviewRouteImport } from './routes/proxy-review'
 import { Route as RoomsRouteImport } from './routes/rooms'
 import { Route as SavedRouteImport } from './routes/saved'
 import { Route as SpecialDayRouteImport } from './routes/special-day'
@@ -51,6 +52,11 @@ const ProxyRoute = ProxyRouteImport.update({
   path: '/proxy',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ProxyReviewRoute = ProxyReviewRouteImport.update({
+  id: '/proxy-review',
+  path: '/proxy-review',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const RoomsRoute = RoomsRouteImport.update({
   id: '/rooms',
   path: '/rooms',
@@ -84,6 +90,7 @@ export interface FileRoutesByFullPath {
   '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
   '/proxy': typeof ProxyRoute
+  '/proxy-review': typeof ProxyReviewRoute
   '/rooms': typeof RoomsRoute
   '/saved': typeof SavedRoute
   '/special-day': typeof SpecialDayRoute
@@ -97,6 +104,7 @@ export interface FileRoutesByTo {
   '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
   '/proxy': typeof ProxyRoute
+  '/proxy-review': typeof ProxyReviewRoute
   '/rooms': typeof RoomsRoute
   '/saved': typeof SavedRoute
   '/special-day': typeof SpecialDayRoute
@@ -111,6 +119,7 @@ export interface FileRoutesById {
   '/faculty': typeof FacultyRoute
   '/manual': typeof ManualRoute
   '/proxy': typeof ProxyRoute
+  '/proxy-review': typeof ProxyReviewRoute
   '/rooms': typeof RoomsRoute
   '/saved': typeof SavedRoute
   '/special-day': typeof SpecialDayRoute
@@ -126,6 +135,7 @@ export interface FileRouteTypes {
     | '/faculty'
     | '/manual'
     | '/proxy'
+    | '/proxy-review'
     | '/rooms'
     | '/saved'
     | '/special-day'
@@ -139,6 +149,7 @@ export interface FileRouteTypes {
     | '/faculty'
     | '/manual'
     | '/proxy'
+    | '/proxy-review'
     | '/rooms'
     | '/saved'
     | '/special-day'
@@ -152,6 +163,7 @@ export interface FileRouteTypes {
     | '/faculty'
     | '/manual'
     | '/proxy'
+    | '/proxy-review'
     | '/rooms'
     | '/saved'
     | '/special-day'
@@ -166,6 +178,7 @@ export interface RootRouteChildren {
   FacultyRoute: typeof FacultyRoute
   ManualRoute: typeof ManualRoute
   ProxyRoute: typeof ProxyRoute
+  ProxyReviewRoute: typeof ProxyReviewRoute
   RoomsRoute: typeof RoomsRoute
   SavedRoute: typeof SavedRoute
   SpecialDayRoute: typeof SpecialDayRoute
@@ -217,6 +230,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProxyRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/proxy-review': {
+      id: '/proxy-review'
+      path: '/proxy-review'
+      fullPath: '/proxy-review'
+      preLoaderRoute: typeof ProxyReviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/rooms': {
       id: '/rooms'
       path: '/rooms'
@@ -262,6 +282,7 @@ const rootRouteChildren: RootRouteChildren = {
   FacultyRoute: FacultyRoute,
   ManualRoute: ManualRoute,
   ProxyRoute: ProxyRoute,
+  ProxyReviewRoute: ProxyReviewRoute,
   RoomsRoute: RoomsRoute,
   SavedRoute: SavedRoute,
   SpecialDayRoute: SpecialDayRoute,

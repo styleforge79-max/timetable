@@ -305,6 +305,58 @@ export interface FacultyScheduleShare {
   academicYear?: string;
   facultyId: string;
   lectures: FacultyScheduleLecture[];
+  published?: boolean;
+  updatedAt: string;
+}
+
+/** The single admin-published timetable used for faculty views and proxy planning. */
+export interface TimetablePublication {
+  id: string;
+  tenantId: string;
+  timetableId: string;
+  sourceType?: "generated" | "manual";
+  timetableName: string;
+  academicYear?: string;
+  entries: TimetableEntry[];
+  publishedAt: string;
+  publishedBy?: string;
+}
+
+export interface ProxyDayPlan {
+  id: string;
+  tenantId: string;
+  date: string;
+  day: Day;
+  sourceTimetableId: string;
+  sourceTimetableName: string;
+  absentFacultyIds: string[];
+  entries: TimetableEntry[];
+  changes: Array<{
+    entryId: string;
+    status: "Unchanged" | "Substituted" | "Merged" | "Unresolved";
+    originalFacultyId: string;
+    substituteFacultyId?: string;
+    note?: string;
+    reasons?: string[];
+    suggestions?: string[];
+  }>;
+  status: "pendingReview" | "published";
+  createdAt: string;
+  updatedAt: string;
+  reviewedAt?: string;
+  reviewedBy?: string;
+}
+
+/** Date-specific, published proxy lectures for one faculty member. */
+export interface FacultyProxySchedule {
+  id: string;
+  tenantId: string;
+  planId: string;
+  date: string;
+  day: Day;
+  facultyId: string;
+  lectures: FacultyScheduleLecture[];
+  published: boolean;
   updatedAt: string;
 }
 

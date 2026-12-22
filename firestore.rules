@@ -18,6 +18,12 @@ service cloud.firestore {
         && get(memberPath(tenantId, request.auth.uid)).data.role == 'admin';
     }
 
+    function tenantProxyManager(tenantId) {
+      return tenantAdmin(tenantId)
+        || (tenantMember(tenantId)
+          && get(memberPath(tenantId, request.auth.uid)).data.canManageProxy == true);
+    }
+
     function ownFacultyRecord(tenantId, facultyId) {
       return tenantMember(tenantId)
         && get(memberPath(tenantId, request.auth.uid)).data.role == 'faculty'
@@ -110,7 +116,7 @@ service cloud.firestore {
 
     match /faculties/{facultyId} {
       allow get, list: if (resource.data.tenantId is string
-          && tenantAdmin(resource.data.tenantId))
+          && tenantProxyManager(resource.data.tenantId))
         || (resource.data.tenantId is string
           && ownFacultyRecord(resource.data.tenantId, facultyId));
       allow create: if request.resource.data.tenantId is string
@@ -132,6 +138,50 @@ service cloud.firestore {
           && ownFacultyRecord(resource.data.tenantId, resource.data.facultyId));
       allow create, update: if request.resource.data.tenantId is string
         && tenantAdmin(request.resource.data.tenantId);
+      allow delete: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+
+    match /timetablePublications/{publicationId} {
+      allow get, list: if resource.data.tenantId is string
+        && tenantProxyManager(resource.data.tenantId);
+      allow create: if request.resource.data.tenantId is string
+        && tenantAdmin(request.resource.data.tenantId);
+      allow update: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId)
+        && request.resource.data.tenantId == resource.data.tenantId;
+      allow delete: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+
+    match /proxyDayPlans/{planId} {
+      allow get, list: if resource.data.tenantId is string
+        && tenantProxyManager(resource.data.tenantId);
+      allow create: if request.resource.data.tenantId is string
+        && tenantAdmin(request.resource.data.tenantId);
+      allow update: if resource.data.tenantId is string
+        && request.resource.data.tenantId == resource.data.tenantId
+        && (tenantAdmin(resource.data.tenantId)
+          || (tenantProxyManager(resource.data.tenantId)
+            && request.resource.data.diff(resource.data).affectedKeys()
+              .hasOnly(['status', 'reviewedAt', 'reviewedBy', 'updatedAt'])
+            && request.resource.data.status == 'published'));
+      allow delete: if resource.data.tenantId is string
+        && tenantAdmin(resource.data.tenantId);
+    }
+
+    match /facultyProxySchedules/{scheduleId} {
+      allow get, list: if (resource.data.tenantId is string
+          && tenantProxyManager(resource.data.tenantId))
+        || (resource.data.tenantId is string
+          && resource.data.published == true
+          && ownFacultyRecord(resource.data.tenantId, resource.data.facultyId));
+      allow create: if request.resource.data.tenantId is string
+        && tenantProxyManager(request.resource.data.tenantId)
+        && request.resource.data.published == true;
+      allow update: if resource.data.tenantId is string
+        && request.resource.data.tenantId == resource.data.tenantId
+        && tenantProxyManager(resource.data.tenantId);
       allow delete: if resource.data.tenantId is string
         && tenantAdmin(resource.data.tenantId);
     }
@@ -161,12 +211,24 @@ service cloud.firestore {
           && collectionName != 'facultyInvites'
           && collectionName != 'faculties'
           && collectionName != 'facultySchedules'
-          && collectionName != 'facultyLeaveRequests';
+          && collectionName != 'facultyLeaveRequests'
+          && collectionName != 'timetablePublications'
+          && collectionName != 'proxyDayPlans'
+          && collectionName != 'facultyProxySchedules';
+      }
+
+      function isProxyReferenceData() {
+        return collectionName == 'subjects'
+          || collectionName == 'batches'
+          || collectionName == 'rooms'
+          || collectionName == 'settings';
       }
 
       allow get, list: if isTenantData()
         && resource.data.tenantId is string
-        && tenantAdmin(resource.data.tenantId);
+        && (tenantAdmin(resource.data.tenantId)
+          || (isProxyReferenceData()
+            && tenantProxyManager(resource.data.tenantId)));
       allow create: if isTenantData()
         && request.resource.data.tenantId is string
         && tenantAdmin(request.resource.data.tenantId);

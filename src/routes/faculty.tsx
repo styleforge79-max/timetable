@@ -16,6 +16,7 @@ import {
   type FacultyAvailabilityWindow,
   type FacultyLeaveRequest,
   type FacultyScheduleShare,
+  type FacultyProxySchedule,
   type Day,
 } from "../lib/types";
 
@@ -33,6 +34,9 @@ function FacultyWorkspacePage() {
     useCollection<FacultyScheduleShare>("facultySchedules");
   const requestsCollection = useCollection<FacultyLeaveRequest>(
     "facultyLeaveRequests",
+  );
+  const proxySchedules = useCollection<FacultyProxySchedule>(
+    "facultyProxySchedules",
   );
   const [previewFacultyId, setPreviewFacultyId] = useState("");
   const [day, setDay] = useState<Day>("Mon");
@@ -52,9 +56,15 @@ function FacultyWorkspacePage() {
   const faculty = facultyCollection.items.find(
     (item) => item.id === activeFacultyId,
   );
+  const publishedSchedules = schedulesCollection.items.filter(
+    (schedule) => schedule.published === true,
+  );
+  const visibleSchedules = publishedSchedules.length
+    ? publishedSchedules
+    : schedulesCollection.items;
   const lectures = useMemo(
     () =>
-      schedulesCollection.items
+      visibleSchedules
         .filter((schedule) => schedule.facultyId === activeFacultyId)
         .flatMap((schedule) =>
           schedule.lectures.map((lecture) => ({
@@ -68,11 +78,17 @@ function FacultyWorkspacePage() {
             DAYS.indexOf(a.day) - DAYS.indexOf(b.day) ||
             a.start.localeCompare(b.start),
         ),
-    [schedulesCollection.items, activeFacultyId],
+    [visibleSchedules, activeFacultyId],
   );
   const ownRequests = requestsCollection.items
     .filter((request) => request.facultyId === activeFacultyId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const ownProxySchedules = proxySchedules.items
+    .filter(
+      (schedule) =>
+        schedule.facultyId === activeFacultyId && schedule.published,
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
 
   const addAvailability = async () => {
     if (!faculty || start >= end) {
@@ -157,7 +173,14 @@ function FacultyWorkspacePage() {
           title="Faculty workspace"
           subtitle={`${workspace.tenant?.name || "Institution"} · Your timetable, availability and leave requests`}
           actions={
-            workspace.tenant?.role === "admin" ? (
+            workspace.tenant?.canManageProxy ? (
+              <Link
+                to="/proxy-review"
+                className="rounded-md border bg-white px-3 py-2 text-sm"
+              >
+                Review proxy plans
+              </Link>
+            ) : workspace.tenant?.role === "admin" ? (
               <Link
                 to="/faculties"
                 className="rounded-md border bg-white px-3 py-2 text-sm"
@@ -252,6 +275,42 @@ function FacultyWorkspacePage() {
                 <p className="text-sm text-slate-500">
                   No timetable has been shared with this faculty yet. Ask the
                   administrator to save the latest timetable.
+                </p>
+              )}
+            </Card>
+
+            <Card className="mb-5 p-5">
+              <h2 className="mb-3 font-semibold">My approved proxy lectures</h2>
+              {ownProxySchedules.length ? (
+                <div className="space-y-2">
+                  {ownProxySchedules.flatMap((schedule) =>
+                    schedule.lectures.map((lecture) => (
+                      <div
+                        key={`${schedule.id}-${lecture.id}`}
+                        className="grid gap-1 rounded-lg border bg-indigo-50 p-3 sm:grid-cols-[7rem_8rem_1fr_1fr] sm:items-center"
+                      >
+                        <b>{schedule.date}</b>
+                        <span className="text-sm text-indigo-700">
+                          {lecture.start}–{lecture.end}
+                        </span>
+                        <span className="font-medium">
+                          {lecture.subjectName}
+                        </span>
+                        <span className="text-sm text-slate-600">
+                          {lecture.className}
+                          {lecture.divisionName
+                            ? ` · ${lecture.divisionName}`
+                            : ""}
+                          {lecture.group ? ` · ${lecture.group}` : ""} ·{" "}
+                          {lecture.roomName}
+                        </span>
+                      </div>
+                    )),
+                  )}
+                </div>
+              ) : (
+                <p className="text-sm text-slate-500">
+                  No approved proxy lectures assigned.
                 </p>
               )}
             </Card>

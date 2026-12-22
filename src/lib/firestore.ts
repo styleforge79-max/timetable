@@ -38,8 +38,17 @@ export function subscribe<T>(
   const filters = [where("tenantId", "==", tenantId)];
   if (facultyId && name === "faculties")
     filters.push(where(documentId(), "==", facultyId));
-  if (facultyId && ["facultySchedules", "facultyLeaveRequests"].includes(name))
+  if (
+    facultyId &&
+    [
+      "facultySchedules",
+      "facultyLeaveRequests",
+      "facultyProxySchedules",
+    ].includes(name)
+  )
     filters.push(where("facultyId", "==", facultyId));
+  if (facultyId && name === "facultyProxySchedules")
+    filters.push(where("published", "==", true));
   const tenantQuery = query(colRef(name), ...filters);
   return onSnapshot(
     tenantQuery,

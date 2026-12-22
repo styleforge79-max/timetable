@@ -10,12 +10,16 @@ import {
 } from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
 import { useSingleDoc } from "../lib/useSingleDoc";
+import { useTenant } from "../lib/tenantContext";
+import { publishTimetable as publishSavedTimetable } from "../lib/publishTimetable";
 import type {
   Batch,
   Faculty,
   Room,
   SavedTimetable,
   FacultyScheduleShare,
+  TimetablePublication,
+  ProxyDayPlan,
   Settings,
   Subject,
   TimetableEntry,
@@ -58,6 +62,11 @@ export const Route = createFileRoute("/saved")({
 function SavedPage() {
   const saved = useCollection<SavedTimetable>("timetables");
   const facultyShares = useCollection<FacultyScheduleShare>("facultySchedules");
+  const publications = useCollection<TimetablePublication>(
+    "timetablePublications",
+  );
+  const proxyPlans = useCollection<ProxyDayPlan>("proxyDayPlans");
+  const workspace = useTenant();
   const subjects = useCollection<Subject>("subjects");
   const faculties = useCollection<Faculty>("faculties");
   const rooms = useCollection<Room>("rooms");
@@ -100,6 +109,68 @@ function SavedPage() {
   });
   const fileBase = (t: SavedTimetable) =>
     (t.name || "timetable").replace(/\s+/g, "-").toLowerCase();
+
+  const publishedTimetableId = publications.items[0]?.timetableId || "";
+  const publishTimetable = async (t: SavedTimetable) => {
+    if (workspace.mode !== "cloud" || workspace.tenant?.role !== "admin") {
+      setStatus(
+        "Sign in as an institution administrator to publish a timetable.",
+      );
+      return;
+    }
+    if (
+      !facultyShares.ready ||
+      !publications.ready ||
+      !subjects.ready ||
+      !faculties.ready ||
+      !rooms.ready ||
+      !batches.ready ||
+      !proxyPlans.ready
+    ) {
+      setStatus(
+        "Wait for timetable and faculty data to finish loading, then publish.",
+      );
+      return;
+    }
+    const activePublication = publications.items[0];
+    if (
+      activePublication &&
+      activePublication.timetableId !== t.id &&
+      proxyPlans.items.some((plan) => plan.status === "pendingReview")
+    ) {
+      setStatus(
+        "Finish reviewing pending proxy plans before changing the published timetable.",
+      );
+      return;
+    }
+    setBusy(`publish:${t.id}`);
+    setStatus("Publishing timetable to faculty…");
+    try {
+      await publishSavedTimetable({
+        tenantId: workspace.tenant.id,
+        publishedBy: workspace.user?.uid || "",
+        timetableId: t.id,
+        sourceType: "generated",
+        timetableName: t.name || "Untitled Timetable",
+        academicYear: t.academicYear,
+        entries: t.entries || [],
+        existingShares: facultyShares.items,
+        subjects: subjects.items,
+        faculties: faculties.items,
+        rooms: rooms.items,
+        batches: batches.items,
+      });
+      setStatus(
+        `“${t.name || "Untitled Timetable"}” is now the published timetable and proxy-planning source.`,
+      );
+    } catch (cause) {
+      setStatus(
+        `Publish failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    } finally {
+      setBusy("");
+    }
+  };
 
   const downloadPdf = async (t: SavedTimetable) => {
     setBusy(t.id);
@@ -237,6 +308,15 @@ function SavedPage() {
   };
 
   const doDelete = async (t: SavedTimetable) => {
+    if (
+      publications.items.some((publication) => publication.timetableId === t.id)
+    ) {
+      setStatus(
+        "Publish another timetable before deleting the active published timetable.",
+      );
+      setConfirmDelete(null);
+      return;
+    }
     setBusy(t.id);
     setStatus("Deleting…");
     try {
@@ -290,6 +370,25 @@ function SavedPage() {
                 </td>
                 <td className="p-3">
                   <div className="flex flex-wrap gap-1 justify-end">
+                    <Button
+                      disabled={
+                        !!busy ||
+                        workspace.mode !== "cloud" ||
+                        !facultyShares.ready ||
+                        !publications.ready ||
+                        !subjects.ready ||
+                        !faculties.ready ||
+                        !rooms.ready ||
+                        !batches.ready ||
+                        !proxyPlans.ready ||
+                        publishedTimetableId === t.id
+                      }
+                      onClick={() => void publishTimetable(t)}
+                    >
+                      {publishedTimetableId === t.id
+                        ? "Published"
+                        : "Publish timetable"}
+                    </Button>
                     <Button
                       variant="secondary"
                       onClick={() => navigate({ to: "/timetable" })}

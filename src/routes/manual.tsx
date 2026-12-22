@@ -12,6 +12,8 @@ import {
 import { TimetableGrid } from "../components/TimetableGrid";
 import { useCollection } from "../lib/useCollection";
 import { useSingleDoc } from "../lib/useSingleDoc";
+import { useTenant } from "../lib/tenantContext";
+import { publishTimetable as publishSavedTimetable } from "../lib/publishTimetable";
 import { scopeLabel } from "@/lib/groupScope";
 import type {
   Batch,
@@ -22,6 +24,9 @@ import type {
   Settings,
   Subject,
   TimetableEntry,
+  FacultyScheduleShare,
+  TimetablePublication,
+  ProxyDayPlan,
 } from "../lib/types";
 import { DAYS, DEFAULT_SETTINGS } from "../lib/types";
 import { allSlots, normalizeSettings, toHM, toMin } from "../lib/scheduler";
@@ -87,6 +92,12 @@ function ManualPage() {
   const rooms = useCollection<Room>("rooms");
   const batches = useCollection<Batch>("batches");
   const manuals = useCollection<ManualTimetable>("manualTimetables");
+  const facultyShares = useCollection<FacultyScheduleShare>("facultySchedules");
+  const publications = useCollection<TimetablePublication>(
+    "timetablePublications",
+  );
+  const proxyPlans = useCollection<ProxyDayPlan>("proxyDayPlans");
+  const workspace = useTenant();
   const settingsDoc = useSingleDoc<Settings>("settings", DEFAULT_SETTINGS);
   const cfg = useMemo(
     () => normalizeSettings(settingsDoc.doc as Partial<Settings>),
@@ -520,7 +531,7 @@ function ManualPage() {
     openAdd(slot);
   };
 
-  const saveTimetable = async () => {
+  const saveTimetable = async (): Promise<string> => {
     const payload = {
       name,
       collegeName,
@@ -528,16 +539,119 @@ function ManualPage() {
       entries,
       updatedAt: new Date().toISOString(),
     };
+    let savedId = activeId;
+    const wasPublished = publications.items.some(
+      (publication) =>
+        publication.timetableId === activeId &&
+        publication.sourceType === "manual",
+    );
     if (activeId) await manuals.update(activeId, payload);
     else {
-      await manuals.add({
+      savedId = await manuals.add({
         ...payload,
         createdAt: new Date().toISOString(),
       } as Omit<ManualTimetable, "id">);
+      setActiveId(savedId);
       loadedRef.current = true;
     }
+    if (
+      wasPublished &&
+      workspace.mode === "cloud" &&
+      workspace.tenant?.role === "admin"
+    ) {
+      await publishSavedTimetable({
+        tenantId: workspace.tenant.id,
+        publishedBy: workspace.user?.uid || "",
+        timetableId: savedId,
+        sourceType: "manual",
+        timetableName: name,
+        academicYear,
+        entries,
+        existingShares: facultyShares.items,
+        subjects: subjects.items,
+        faculties: faculties.items,
+        rooms: rooms.items,
+        batches: batches.items,
+      });
+    }
     setBaseline(entries);
-    setStatus("Manual timetable saved.");
+    setStatus(
+      wasPublished
+        ? "Manual timetable saved and republished to faculty."
+        : "Manual timetable saved.",
+    );
+    return savedId;
+  };
+
+  const publishManualTimetable = async () => {
+    if (workspace.mode !== "cloud" || workspace.tenant?.role !== "admin") {
+      setStatus(
+        "Sign in as an institution administrator to publish a timetable.",
+      );
+      return;
+    }
+    if (
+      publications.items[0] &&
+      publications.items[0].timetableId !== activeId &&
+      proxyPlans.items.some((plan) => plan.status === "pendingReview")
+    ) {
+      setStatus(
+        "Finish reviewing pending proxy plans before changing the published timetable.",
+      );
+      return;
+    }
+    if (
+      !facultyShares.ready ||
+      !publications.ready ||
+      !proxyPlans.ready ||
+      !subjects.ready ||
+      !faculties.ready ||
+      !rooms.ready ||
+      !batches.ready
+    ) {
+      setStatus(
+        "Wait for timetable and faculty data to finish loading, then publish.",
+      );
+      return;
+    }
+    if (!activeId) {
+      setStatus("Save this manual timetable first, then publish it.");
+      return;
+    }
+    if (dirty) {
+      setStatus("Save your manual timetable changes before publishing.");
+      return;
+    }
+    const timetable = {
+      id: activeId,
+      name,
+      academicYear,
+      entries,
+    };
+    try {
+      setStatus("Publishing manual timetable…");
+      await publishSavedTimetable({
+        tenantId: workspace.tenant.id,
+        publishedBy: workspace.user?.uid || "",
+        timetableId: timetable.id,
+        sourceType: "manual",
+        timetableName: timetable.name,
+        academicYear: timetable.academicYear,
+        entries: timetable.entries || [],
+        existingShares: facultyShares.items,
+        subjects: subjects.items,
+        faculties: faculties.items,
+        rooms: rooms.items,
+        batches: batches.items,
+      });
+      setStatus(
+        `“${timetable.name}” is now published and will be used for faculty schedules and proxy planning.`,
+      );
+    } catch (cause) {
+      setStatus(
+        `Publish failed: ${cause instanceof Error ? cause.message : String(cause)}`,
+      );
+    }
   };
 
   const newTimetable = () => {
@@ -617,7 +731,27 @@ function ManualPage() {
             <Button variant="secondary" onClick={newTimetable}>
               New
             </Button>
-            <Button onClick={saveTimetable}>Save Changes</Button>
+            <Button
+              variant="secondary"
+              disabled={
+                workspace.mode !== "cloud" ||
+                dirty ||
+                !activeId ||
+                !facultyShares.ready ||
+                !publications.ready ||
+                !proxyPlans.ready ||
+                !subjects.ready ||
+                !faculties.ready ||
+                !rooms.ready ||
+                !batches.ready
+              }
+              onClick={() => void publishManualTimetable()}
+            >
+              {publications.items[0]?.timetableId === activeId
+                ? "Published timetable"
+                : "Publish timetable"}
+            </Button>
+            <Button onClick={() => void saveTimetable()}>Save Changes</Button>
           </>
         }
       />

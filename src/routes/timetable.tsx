@@ -19,6 +19,7 @@ import {
 } from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
 import { useSingleDoc } from "../lib/useSingleDoc";
+import { useTenant } from "../lib/tenantContext";
 import type {
   Batch,
   Day,
@@ -30,6 +31,7 @@ import type {
   TimetableEntry,
   SavedTimetable,
   FacultyScheduleShare,
+  TimetablePublication,
   SchedulingOptions,
 } from "../lib/types";
 import {
@@ -187,6 +189,10 @@ function TimetablePage() {
   const savedCol = useCollection<SavedTimetable>("timetables");
   const facultySchedules =
     useCollection<FacultyScheduleShare>("facultySchedules");
+  const timetablePublications = useCollection<TimetablePublication>(
+    "timetablePublications",
+  );
+  const workspace = useTenant();
 
   const cfg = useMemo(
     () => normalizeSettings(settingsDoc.doc as Partial<Settings>),
@@ -548,6 +554,9 @@ function TimetablePage() {
         setActiveId(timetableId);
       }
 
+      const keepPublished = timetablePublications.items.some(
+        (publication) => publication.timetableId === timetableId,
+      );
       const facultyLectures = new Map<
         string,
         FacultyScheduleShare["lectures"]
@@ -572,26 +581,45 @@ function TimetablePage() {
           lecture,
         ]);
       }
-      for (const [facultyId, lectures] of facultyLectures) {
+      const shareFacultyIds = keepPublished
+        ? faculties.items.map((faculty) => faculty.id)
+        : [...facultyLectures.keys()];
+      for (const facultyId of shareFacultyIds) {
         await facultySchedules.add(
           {
             timetableId,
             timetableName: payload.name,
             academicYear,
             facultyId,
-            lectures,
+            lectures: facultyLectures.get(facultyId) || [],
+            published: keepPublished,
             updatedAt: payload.updatedAt,
           },
           `${timetableId}__${facultyId}`,
         );
       }
-      const retainedFacultyIds = new Set(facultyLectures.keys());
+      const retainedFacultyIds = new Set(shareFacultyIds);
       for (const shared of facultySchedules.items) {
         if (
           shared.timetableId === timetableId &&
           !retainedFacultyIds.has(shared.facultyId)
         )
           await facultySchedules.remove(shared.id);
+      }
+      if (keepPublished && workspace.tenant?.role === "admin") {
+        await timetablePublications.add(
+          {
+            tenantId: workspace.tenant.id,
+            timetableId,
+            sourceType: "generated",
+            timetableName: payload.name,
+            academicYear,
+            entries,
+            publishedAt: new Date().toISOString(),
+            publishedBy: workspace.user?.uid || "",
+          },
+          workspace.tenant.id,
+        );
       }
       setDirty(false);
       setSaveState({

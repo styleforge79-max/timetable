@@ -15,7 +15,13 @@ import {
   signOut as firebaseSignOut,
   type User,
 } from "firebase/auth";
-import { doc, getDoc, updateDoc, writeBatch } from "firebase/firestore";
+import {
+  doc,
+  getDoc,
+  onSnapshot,
+  updateDoc,
+  writeBatch,
+} from "firebase/firestore";
 import { db, getFirebaseApp, isFirebaseConfigured } from "./firebase";
 import type { InstitutionType } from "./types";
 import {
@@ -45,8 +51,11 @@ export function TenantProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!cloudEnabled) return;
     let active = true;
+    let unsubscribeMember = () => {};
     const auth = getAuth(getFirebaseApp());
     const unsubscribe = onAuthStateChanged(auth, async (nextUser) => {
+      unsubscribeMember();
+      unsubscribeMember = () => {};
       if (!active) return;
       setUser(nextUser);
       setError("");
@@ -74,6 +83,24 @@ export function TenantProvider({ children }: { children: ReactNode }) {
           return;
         }
         const tenantData = tenantSnap.data();
+        const memberRef = doc(
+          db(),
+          "tenants",
+          profile.tenantId,
+          "members",
+          nextUser.uid,
+        );
+        const memberSnap = await getDoc(memberRef);
+        if (!active) return;
+        const member = memberSnap.data();
+        unsubscribeMember = onSnapshot(memberRef, (snapshot) => {
+          const canManageProxy = snapshot.data()?.canManageProxy === true;
+          setTenant((current) =>
+            current && current.id === profile.tenantId
+              ? { ...current, canManageProxy }
+              : current,
+          );
+        });
         setTenant({
           id: tenantSnap.id,
           name: String(tenantData.name || "Institution"),
@@ -85,6 +112,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
             typeof profile.facultyId === "string"
               ? profile.facultyId
               : undefined,
+          canManageProxy: member?.canManageProxy === true,
         });
         setStatus("ready");
       } catch (cause) {
@@ -100,6 +128,7 @@ export function TenantProvider({ children }: { children: ReactNode }) {
     });
     return () => {
       active = false;
+      unsubscribeMember();
       unsubscribe();
     };
   }, [cloudEnabled]);

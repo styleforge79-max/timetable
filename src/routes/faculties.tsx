@@ -11,18 +11,34 @@ import {
   IconButton,
 } from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
+import { useSingleDoc } from "../lib/useSingleDoc";
 import { useTenant } from "../lib/tenantContext";
+import { useTenantMembers } from "../lib/useTenantMembers";
 import { defaultAvailability } from "../lib/scheduler";
 import {
   DAYS,
+  DEFAULT_SETTINGS,
   type Faculty,
   type FacultyInvite,
   type FacultyLeaveRequest,
+  type ProxyDayPlan,
+  type FacultyProxySchedule,
+  type TimetablePublication,
+  type Room,
+  type Batch,
+  type Subject,
+  type Settings,
   type ShiftType,
   type FacultyAvailabilityWindow,
   type Day,
 } from "../lib/types";
 import { facultyColor, FACULTY_PALETTE } from "../lib/facultyColors";
+import {
+  approvedAbsencesOnDate,
+  buildProxyDayPlan,
+  isoDatesInRange,
+  weekdayForISODate,
+} from "../lib/proxyWorkflow";
 
 function ColorPicker({
   value,
@@ -68,7 +84,25 @@ function FacultiesPage() {
   const leaveRequests = useCollection<FacultyLeaveRequest>(
     "facultyLeaveRequests",
   );
+  const publications = useCollection<TimetablePublication>(
+    "timetablePublications",
+  );
+  const proxyPlans = useCollection<ProxyDayPlan>("proxyDayPlans");
+  const proxySchedules = useCollection<FacultyProxySchedule>(
+    "facultyProxySchedules",
+  );
+  const rooms = useCollection<Room>("rooms");
+  const batches = useCollection<Batch>("batches");
+  const subjects = useCollection<Subject>("subjects");
+  const settingsDoc = useSingleDoc<Settings>("settings", DEFAULT_SETTINGS);
   const workspace = useTenant();
+  const {
+    members,
+    ready: membersReady,
+    error: membersError,
+    setProxyCommittee,
+  } = useTenantMembers();
+  const [committeeError, setCommitteeError] = useState("");
   const [inviteEmail, setInviteEmail] = useState("");
   const [inviteFacultyId, setInviteFacultyId] = useState("");
   const [createdInviteCode, setCreatedInviteCode] = useState("");
@@ -92,6 +126,10 @@ function FacultiesPage() {
       if (status === "approved") {
         const faculty = items.find((item) => item.id === request.facultyId);
         if (!faculty) throw new Error("Linked faculty record was not found.");
+        if (workspace.mode === "cloud" && !publications.items.length)
+          throw new Error(
+            "Publish the main timetable before approving leave so a proxy plan can be created.",
+          );
         const approvedLeave = {
           id: request.id,
           from: request.from,
@@ -109,10 +147,62 @@ function FacultiesPage() {
           ],
         });
       }
-      await leaveRequests.update(request.id, {
-        status,
-        reviewedAt: new Date().toISOString(),
-      });
+      const reviewedAt = new Date().toISOString();
+      await leaveRequests.update(request.id, { status, reviewedAt });
+
+      if (
+        status === "approved" &&
+        workspace.mode === "cloud" &&
+        workspace.tenant?.role === "admin"
+      ) {
+        const publication = publications.items[0];
+        if (!publication)
+          throw new Error(
+            "No published timetable is available for proxy planning.",
+          );
+        const approvedRequests = [
+          ...leaveRequests.items.filter(
+            (item) => item.id !== request.id && item.status === "approved",
+          ),
+          { ...request, status: "approved" as const },
+        ];
+        const settings = settingsDoc.doc;
+        const engine = {
+          subjects: subjects.items,
+          faculties: items,
+          rooms: rooms.items,
+          batches: batches.items,
+          labReservationRules: settings.labReservationRules || [],
+        };
+        for (const date of isoDatesInRange(request.from, request.to)) {
+          const leaveDay = weekdayForISODate(date);
+          if (!leaveDay) continue;
+          const dayEntries = publication.entries.filter(
+            (entry) => entry.day === leaveDay,
+          );
+          if (!dayEntries.length) continue;
+          const absentIds = approvedAbsencesOnDate(approvedRequests, date);
+          const planId = `${workspace.tenant.id}_${date}`;
+          const plan = buildProxyDayPlan({
+            id: planId,
+            tenantId: workspace.tenant.id,
+            date,
+            sourceTimetableId: publication.timetableId,
+            sourceTimetableName: publication.timetableName,
+            sourceEntries: publication.entries,
+            absences: absentIds,
+            engine,
+            createdAt: proxyPlans.items.find((item) => item.id === planId)
+              ?.createdAt,
+          });
+          if (!plan) continue;
+          for (const share of proxySchedules.items.filter(
+            (item) => item.planId === planId && item.published,
+          ))
+            await proxySchedules.update(share.id, { published: false });
+          await proxyPlans.add(plan, planId);
+        }
+      }
     } catch (cause) {
       setLeaveError(
         cause instanceof Error
@@ -272,12 +362,89 @@ function FacultiesPage() {
           ))}
         </div>
       </Card>
+      {workspace.mode === "cloud" && workspace.tenant?.role === "admin" && (
+        <Card className="mb-6 p-5">
+          <h2 className="font-semibold">Timetable committee</h2>
+          <p className="mb-3 mt-1 text-xs text-slate-500">
+            Give up to three invited faculty members permission to review and
+            publish proxy plans. They cannot edit the college's main timetable
+            or manage faculty records.
+          </p>
+          {membersError && (
+            <p className="mb-2 text-sm text-rose-700">{membersError}</p>
+          )}
+          {committeeError && (
+            <p className="mb-2 text-sm text-rose-700">{committeeError}</p>
+          )}
+          <div className="space-y-2">
+            {members
+              .filter((member) => member.role === "faculty" && member.facultyId)
+              .map((member) => {
+                const facultyName =
+                  items.find((item) => item.id === member.facultyId)?.name ||
+                  "Faculty profile";
+                return (
+                  <label
+                    key={member.uid}
+                    className="flex items-center gap-3 rounded-md border p-3 text-sm"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={member.canManageProxy === true}
+                      onChange={(event) => {
+                        setCommitteeError("");
+                        void setProxyCommittee(
+                          member.uid,
+                          event.target.checked,
+                        ).catch((cause) =>
+                          setCommitteeError(
+                            cause instanceof Error
+                              ? cause.message
+                              : "Could not update committee access.",
+                          ),
+                        );
+                      }}
+                    />
+                    <span className="font-medium">{facultyName}</span>
+                    <span className="text-slate-500">{member.email || ""}</span>
+                    {member.canManageProxy && (
+                      <span className="ml-auto rounded-full bg-indigo-50 px-2 py-1 text-xs text-indigo-700">
+                        Proxy committee
+                      </span>
+                    )}
+                  </label>
+                );
+              })}
+            {!membersReady && (
+              <p className="text-sm text-slate-500">
+                Loading invited faculty accounts…
+              </p>
+            )}
+            {membersReady &&
+              !members.some(
+                (member) => member.role === "faculty" && member.facultyId,
+              ) && (
+                <p className="text-sm text-slate-500">
+                  Invite faculty first; their accounts will appear here.
+                </p>
+              )}
+          </div>
+        </Card>
+      )}
       <Card className="p-5 mb-6">
         <h2 className="font-semibold">Faculty leave requests</h2>
         <p className="mb-3 mt-1 text-xs text-slate-500">
-          Approvals are recorded on the faculty profile for planning. Review
-          coverage and proxy arrangements separately before publishing changes.
+          After approval, a date-specific proxy plan is generated from the
+          published timetable and sent to the timetable committee for review.
         </p>
+        {workspace.mode === "cloud" &&
+          publications.ready &&
+          !publications.items.length && (
+            <p className="mb-3 rounded border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
+              Publish a timetable from Saved Timetables or Manual Timetable
+              before approving leave.
+            </p>
+          )}
         {leaveError && (
           <p className="mb-3 text-sm text-rose-700">{leaveError}</p>
         )}
@@ -309,6 +476,10 @@ function FacultiesPage() {
                         Reject
                       </Button>
                       <Button
+                        disabled={
+                          workspace.mode === "cloud" &&
+                          (!publications.ready || !publications.items.length)
+                        }
                         onClick={() =>
                           void reviewLeaveRequest(request, "approved")
                         }

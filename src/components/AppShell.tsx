@@ -1,4 +1,9 @@
-import { Link, Outlet, useNavigate } from "@tanstack/react-router";
+import {
+  Link,
+  Outlet,
+  useNavigate,
+  useRouterState,
+} from "@tanstack/react-router";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useTenant } from "../lib/tenantContext";
 import type { InstitutionType } from "../lib/types";
@@ -9,6 +14,7 @@ const NAV = [
   { to: "/batches", label: "Classes / Batches" },
   { to: "/subjects", label: "Subjects" },
   { to: "/faculties", label: "Teachers / Faculty" },
+  { to: "/proxy-review", label: "Proxy review" },
   { to: "/timetable", label: "Timetable" },
   { to: "/manual", label: "Manual Timetable" },
   { to: "/proxy", label: "Proxy Timetable" },
@@ -326,16 +332,32 @@ function WorkspaceAccess() {
 
 export function AppShell({ children }: { children: ReactNode }) {
   const workspace = useTenant();
+  const pathname = useRouterState({
+    select: (state) => state.location.pathname,
+  });
   if (workspace.mode === "cloud" && workspace.status !== "ready")
     return <WorkspaceAccess />;
+  if (
+    workspace.mode === "cloud" &&
+    workspace.tenant?.role !== "admin" &&
+    workspace.tenant?.canManageProxy &&
+    pathname === "/proxy-review"
+  )
+    return <div className="min-h-screen bg-slate-50">{children}</div>;
   if (workspace.mode === "cloud" && workspace.tenant?.role !== "admin")
     return (
       <main className="min-h-screen bg-slate-50 p-6 flex items-center justify-center">
         <section className="max-w-lg rounded-xl border bg-white p-6 shadow-sm">
-          <h1 className="text-xl font-bold">Staff portal setup pending</h1>
+          <h1 className="text-xl font-bold">
+            {workspace.tenant?.canManageProxy
+              ? "Timetable committee portal"
+              : "Staff portal setup pending"}
+          </h1>
           <p className="mt-2 text-sm text-slate-600">
             This account has access only to its own timetable, profile and leave
-            requests. Institution administration data is not available here.
+            requests
+            {workspace.tenant?.canManageProxy ? ", plus proxy-plan review" : ""}
+            . Institution administration data is not available here.
           </p>
           <Link
             to="/faculty"
@@ -343,6 +365,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           >
             Open faculty panel
           </Link>
+          {workspace.tenant?.canManageProxy && (
+            <Link
+              to="/proxy-review"
+              className="ml-2 mt-4 inline-flex rounded-md bg-slate-900 px-4 py-2 text-sm text-white"
+            >
+              Review proxy plans
+            </Link>
+          )}
           <button
             type="button"
             onClick={() => void workspace.signOut()}

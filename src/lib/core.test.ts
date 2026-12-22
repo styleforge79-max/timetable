@@ -223,6 +223,76 @@ test("proxy generation substitutes an absent faculty without mutating the source
   assert.equal(result.changes[0]?.originalFacultyId, faculty.id);
 });
 
+test("proxy generation does not assign one available faculty to overlapping cover classes", () => {
+  const absentTwo: Faculty = {
+    ...faculty,
+    id: "faculty-absent-2",
+    name: "Prof. Absent Two",
+  };
+  const substituteOne: Faculty = {
+    ...faculty,
+    id: "faculty-substitute-1",
+    name: "Prof. Substitute One",
+    availability: [{ day: "Mon", start: "08:00", end: "12:00" }],
+  };
+  const substituteTwo: Faculty = {
+    ...faculty,
+    id: "faculty-substitute-2",
+    name: "Prof. Substitute Two",
+    availability: [{ day: "Mon", start: "08:00", end: "12:00" }],
+  };
+  const secondRoom: Room = { ...room, id: "room-2", name: "Room 102" };
+  const secondBatch: Batch = { ...batch, id: "batch-2", name: "BA English B" };
+  const secondSubject: Subject = {
+    ...subject,
+    id: "subject-2",
+    batchId: secondBatch.id,
+    facultyIds: [absentTwo.id],
+  };
+  const firstEntry: TimetableEntry = {
+    id: "cover-1",
+    day: "Mon",
+    start: "08:00",
+    end: "09:00",
+    subjectId: subject.id,
+    facultyId: faculty.id,
+    roomId: room.id,
+    batchId: batch.id,
+    divisionName: "A",
+    subGroup: "English Literature",
+    isLab: false,
+  };
+  const secondEntry: TimetableEntry = {
+    ...firstEntry,
+    id: "cover-2",
+    facultyId: absentTwo.id,
+    subjectId: secondSubject.id,
+    batchId: secondBatch.id,
+    roomId: secondRoom.id,
+    subGroup: "English Literature",
+  };
+  const data: EngineData = {
+    subjects: [subject, secondSubject],
+    faculties: [faculty, absentTwo, substituteOne, substituteTwo],
+    rooms: [room, secondRoom],
+    batches: [batch, secondBatch],
+  };
+
+  const result = generateProxy(
+    data,
+    [firstEntry, secondEntry],
+    [faculty.id, absentTwo.id],
+    "Mon",
+    { strategy: "least-load" },
+  );
+  const assigned = result.changes
+    .filter((change) => change.status === "Substituted")
+    .map((change) => change.substituteFacultyId);
+
+  assert.equal(assigned.length, 2);
+  assert.equal(new Set(assigned).size, 2);
+});
+
 test("proxy generation keeps an unresolved lecture instead of deleting it", () => {
   const entry: TimetableEntry = {
     id: "lecture-unresolved",

@@ -19,7 +19,25 @@ export function useCollection<T extends { id: string }>(name: string) {
     tenant?.role === "admin" ||
     (tenant?.role === "faculty" &&
       !!facultyId &&
-      ["faculties", "facultySchedules", "facultyLeaveRequests"].includes(name));
+      [
+        "faculties",
+        "facultySchedules",
+        "facultyLeaveRequests",
+        "facultyProxySchedules",
+      ].includes(name)) ||
+    (!!tenant?.canManageProxy &&
+      [
+        "proxyDayPlans",
+        "facultyProxySchedules",
+        "timetablePublications",
+        "faculties",
+        "subjects",
+        "batches",
+        "rooms",
+        "settings",
+      ].includes(name));
+  const queryFacultyId =
+    name === "faculties" && tenant?.canManageProxy ? undefined : facultyId;
 
   useEffect(() => {
     setReady(false);
@@ -48,7 +66,7 @@ export function useCollection<T extends { id: string }>(name: string) {
               setError(cause.message || "Could not load workspace data.");
               setReady(true);
             },
-            facultyId,
+            queryFacultyId,
           );
         })
         .catch((cause: unknown) => {
@@ -74,17 +92,21 @@ export function useCollection<T extends { id: string }>(name: string) {
     };
     load();
     return localSubscribe(name, load);
-  }, [name, mode, status, tenantId, canRead, facultyId]);
+  }, [name, mode, status, tenantId, canRead, queryFacultyId]);
 
   const add = useCallback(
     async (data: Omit<T, "id">, id?: string): Promise<string> => {
       if (mode === "cloud") {
         const facultyMayCreateRequest =
           tenant?.role === "faculty" && name === "facultyLeaveRequests";
+        const committeeMayPublishSchedule =
+          tenant?.canManageProxy && name === "facultyProxySchedules";
         if (
           status !== "ready" ||
           !tenantId ||
-          (tenant?.role !== "admin" && !facultyMayCreateRequest)
+          (tenant?.role !== "admin" &&
+            !facultyMayCreateRequest &&
+            !committeeMayPublishSchedule)
         )
           throw new Error(
             "This account cannot create that institution record.",
@@ -98,7 +120,7 @@ export function useCollection<T extends { id: string }>(name: string) {
       }
       return localCreate(name, { ...data, ...(id ? { id } : {}) } as T);
     },
-    [name, mode, status, tenantId, tenant?.role],
+    [name, mode, status, tenantId, tenant?.role, tenant?.canManageProxy],
   );
 
   const update = useCallback(
@@ -106,7 +128,10 @@ export function useCollection<T extends { id: string }>(name: string) {
       if (mode === "cloud") {
         if (status !== "ready" || !tenantId)
           throw new Error("Sign in to an institution workspace before saving.");
-        if (tenant?.role === "admin") {
+        if (
+          tenant?.role === "admin" ||
+          (tenant?.canManageProxy && name === "proxyDayPlans")
+        ) {
           const { updateDocById } = await import("./firestore");
           await updateDocById(
             name,
@@ -134,7 +159,15 @@ export function useCollection<T extends { id: string }>(name: string) {
       }
       localUpdate<T>(name, id, patch);
     },
-    [name, mode, status, tenantId, tenant?.role, facultyId],
+    [
+      name,
+      mode,
+      status,
+      tenantId,
+      tenant?.role,
+      tenant?.canManageProxy,
+      facultyId,
+    ],
   );
 
   const remove = useCallback(
