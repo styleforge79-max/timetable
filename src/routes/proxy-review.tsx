@@ -144,6 +144,9 @@ function ProxyReviewPage() {
         if (!entry) continue;
         const lecture: FacultyProxySchedule["lectures"][number] = {
           id: entry.id,
+          subjectId: entry.subjectId,
+          batchId: entry.batchId,
+          roomId: entry.roomId,
           day: entry.day,
           start: entry.start,
           end: entry.end,

@@ -30,6 +30,9 @@ export async function publishTimetable(input: {
     if (!entry.facultyId || entry.facultyId === "__UNSUPERVISED__") continue;
     const lecture: FacultyScheduleLecture = {
       id: entry.id,
+      subjectId: entry.subjectId,
+      batchId: entry.batchId,
+      roomId: entry.roomId,
       day: entry.day,
       start: entry.start,
       end: entry.end,

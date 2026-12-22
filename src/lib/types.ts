@@ -305,6 +305,9 @@ export interface FacultyInvite {
 
 export interface FacultyScheduleLecture {
   id: string;
+  subjectId?: string;
+  batchId?: string;
+  roomId?: string;
   day: Day;
   start: string;
   end: string;

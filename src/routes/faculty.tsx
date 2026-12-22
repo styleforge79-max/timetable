@@ -1,6 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { AppShell } from "../components/AppShell";
+import { TimetableGrid } from "../components/TimetableGrid";
 import {
   PageHeader,
   Card,
@@ -9,6 +10,8 @@ import {
   TextField,
 } from "../components/ui-kit";
 import { useCollection } from "../lib/useCollection";
+import { useSingleDoc } from "../lib/useSingleDoc";
+import { allSlots, normalizeSettings } from "../lib/scheduler";
 import { useTenant } from "../lib/tenantContext";
 import {
   DAYS,
@@ -19,8 +22,12 @@ import {
   type FacultyAssignmentPreference,
   type Subject,
   type Batch,
+  type Room,
+  type Settings,
+  type TimetableEntry,
   type Day,
 } from "../lib/types";
+import { DEFAULT_SETTINGS } from "../lib/types";
 
 export const Route = createFileRoute("/faculty")({
   head: () => ({ meta: [{ title: "Faculty workspace — Class Timetable" }] }),
@@ -39,6 +46,8 @@ function FacultyWorkspacePage() {
   );
   const subjectsCollection = useCollection<Subject>("subjects");
   const batchesCollection = useCollection<Batch>("batches");
+  const roomsCollection = useCollection<Room>("rooms");
+  const settingsDoc = useSingleDoc<Settings>("settings", DEFAULT_SETTINGS);
   const assignmentPreferences = useCollection<FacultyAssignmentPreference>(
     "facultyAssignmentPreferences",
   );
@@ -91,9 +100,97 @@ function FacultyWorkspacePage() {
         ),
     [visibleSchedules, activeFacultyId],
   );
-  const visibleTimetableLectures = showWholeWeek
-    ? lectures
-    : lectures.filter((lecture) => lecture.day === selectedTimetableDay);
+  const normalizedSettings = useMemo(
+    () => normalizeSettings(settingsDoc.doc as Partial<Settings>),
+    [settingsDoc.doc],
+  );
+  const timetableSlots = useMemo(
+    () => allSlots(normalizedSettings),
+    [normalizedSettings],
+  );
+  const timetableDays = showWholeWeek
+    ? normalizedSettings.workingDays.length
+      ? normalizedSettings.workingDays
+      : DAYS
+    : [selectedTimetableDay];
+  const gridEntries = useMemo<TimetableEntry[]>(
+    () =>
+      lectures.map((lecture) => ({
+        id: lecture.id,
+        day: lecture.day,
+        start: lecture.start,
+        end: lecture.end,
+        subjectId:
+          lecture.subjectId ||
+          subjectsCollection.items.find(
+            (subject) => subject.name === lecture.subjectName,
+          )?.id ||
+          `faculty-subject:${lecture.subjectName}`,
+        facultyId: activeFacultyId,
+        roomId:
+          lecture.roomId ||
+          roomsCollection.items.find((room) => room.name === lecture.roomName)
+            ?.id ||
+          `faculty-room:${lecture.roomName}`,
+        batchId:
+          lecture.batchId ||
+          batchesCollection.items.find(
+            (batch) => batch.name === lecture.className,
+          )?.id ||
+          `faculty-batch:${lecture.className}`,
+        divisionName: lecture.divisionName || "",
+        subGroup: lecture.group || "",
+        isLab: lecture.isLab,
+      })),
+    [
+      lectures,
+      activeFacultyId,
+      subjectsCollection.items,
+      roomsCollection.items,
+      batchesCollection.items,
+    ],
+  );
+  const gridSubjects = useMemo(() => {
+    const result = [...subjectsCollection.items];
+    for (const lecture of lectures) {
+      const id =
+        lecture.subjectId ||
+        subjectsCollection.items.find(
+          (subject) => subject.name === lecture.subjectName,
+        )?.id ||
+        `faculty-subject:${lecture.subjectName}`;
+      if (!result.some((subject) => subject.id === id))
+        result.push({ id, name: lecture.subjectName } as Subject);
+    }
+    return result;
+  }, [lectures, subjectsCollection.items]);
+  const gridBatches = useMemo(() => {
+    const result = [...batchesCollection.items];
+    for (const lecture of lectures) {
+      const id =
+        lecture.batchId ||
+        batchesCollection.items.find(
+          (batch) => batch.name === lecture.className,
+        )?.id ||
+        `faculty-batch:${lecture.className}`;
+      if (!result.some((batch) => batch.id === id))
+        result.push({ id, name: lecture.className, divisions: [] } as Batch);
+    }
+    return result;
+  }, [lectures, batchesCollection.items]);
+  const gridRooms = useMemo(() => {
+    const result = [...roomsCollection.items];
+    for (const lecture of lectures) {
+      const id =
+        lecture.roomId ||
+        roomsCollection.items.find((room) => room.name === lecture.roomName)
+          ?.id ||
+        `faculty-room:${lecture.roomName}`;
+      if (!result.some((room) => room.id === id))
+        result.push({ id, name: lecture.roomName } as Room);
+    }
+    return result;
+  }, [lectures, roomsCollection.items]);
   const ownAssignmentPreferences = assignmentPreferences.items
     .filter((item) => item.facultyId === activeFacultyId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -480,35 +577,35 @@ function FacultyWorkspacePage() {
                   No timetable has been shared with this faculty yet. Ask the
                   administrator to save the latest timetable.
                 </p>
-              ) : !visibleTimetableLectures.length ? (
-                <p className="text-sm text-slate-500">
-                  No classes are scheduled for {selectedTimetableDay}. Choose
-                  another day or view the whole week.
-                </p>
               ) : (
-                <div className="space-y-2">
-                  {visibleTimetableLectures.map((lecture) => (
-                    <div
-                      key={`${lecture.timetableName}-${lecture.id}`}
-                      className="grid gap-1 rounded-lg border bg-white p-3 sm:grid-cols-[5rem_8rem_1fr_1fr] sm:items-center"
-                    >
-                      <b>{lecture.day}</b>
-                      <span className="text-sm text-indigo-700">
-                        {lecture.start}–{lecture.end}
-                      </span>
-                      <span className="font-medium">{lecture.subjectName}</span>
-                      <span className="text-sm text-slate-600">
-                        {lecture.className}
-                        {lecture.divisionName
-                          ? ` · ${lecture.divisionName}`
-                          : ""}
-                        {lecture.group ? ` · ${lecture.group}` : ""}
-                        {` · ${lecture.roomName}`}
-                        {lecture.isLab ? " · Practical" : ""}
-                      </span>
-                    </div>
-                  ))}
-                </div>
+                <>
+                  {!gridEntries.some((entry) =>
+                    timetableDays.includes(entry.day),
+                  ) && (
+                    <p className="mb-3 text-sm text-slate-500">
+                      No classes scheduled for{" "}
+                      {showWholeWeek ? "this week" : selectedTimetableDay}.
+                    </p>
+                  )}
+                  <TimetableGrid
+                    entries={gridEntries}
+                    slots={timetableSlots}
+                    days={timetableDays}
+                    subjects={gridSubjects}
+                    faculties={facultyCollection.items}
+                    rooms={gridRooms}
+                    batches={gridBatches}
+                    hideFaculty
+                    recess={
+                      normalizedSettings.recessStart
+                        ? {
+                            start: normalizedSettings.recessStart,
+                            end: normalizedSettings.recessEnd,
+                          }
+                        : undefined
+                    }
+                  />
+                </>
               )}
             </Card>
 
