@@ -10,6 +10,7 @@ import type { SlotDef } from "./scheduler";
 import { toHM, toMin } from "./timeUtils";
 import type { ExportMeta } from "./exporters";
 import type { SpecialDayEntryMeta } from "./specialDayEngine";
+import { UNSUPERVISED_FACULTY_ID } from "./manualEngine";
 
 export type SpecialExportScope = "all" | "division" | "faculty" | "room";
 
@@ -77,7 +78,10 @@ function buildSpecialDayTables(
   const blockedSet = new Set(blockedRoomIds);
 
   const subjName = (id: string) => subjMap.get(id)?.name || "—";
-  const facName = (id: string) => facMap.get(id)?.name || "—";
+  const facName = (id: string) =>
+    id === UNSUPERVISED_FACULTY_ID
+      ? "Unsupervised Lab / Self-study"
+      : facMap.get(id)?.name || "—";
   const roomName = (id: string) => roomMap.get(id)?.name || "—";
   const classLabel = (e: TimetableEntry) =>
     [batchMap.get(e.batchId)?.name, e.divisionName, e.subGroup]
@@ -176,8 +180,11 @@ function buildSpecialDayTables(
           }
           const text = cellEntries
             .map((e) => {
-              const tag = entryMeta[e.id]?.tag;
-              const tagText = tag && tag !== "Regular" ? ` (${tag})` : "";
+              const metadata = entryMeta[e.id];
+              const tagText =
+                metadata && (metadata.tag !== "Regular" || metadata.note)
+                  ? ` (${metadata.tag}${metadata.note ? ` · ${metadata.note}` : ""})`
+                  : "";
               const lines = [
                 e.subGroup ? `[${e.subGroup}]` : "",
                 `${subjName(e.subjectId)}${e.isLab ? " (Lab)" : ""}`,
@@ -246,9 +253,15 @@ function buildSpecialDayTables(
   // -------------------------------------------------------------------------
   if (scope === "all" || scope === "faculty") {
     const usedFacIds = new Set(entries.map((e) => e.facultyId));
-    const activeFacs = faculties
+    const activeFacs: Array<{ id: string; name: string }> = faculties
       .filter((f) => usedFacIds.has(f.id))
-      .sort((a, b) => a.name.localeCompare(b.name));
+      .map(({ id, name }) => ({ id, name }));
+    if (usedFacIds.has(UNSUPERVISED_FACULTY_ID))
+      activeFacs.push({
+        id: UNSUPERVISED_FACULTY_ID,
+        name: "Unsupervised Lab / Self-study",
+      });
+    activeFacs.sort((a, b) => a.name.localeCompare(b.name));
 
     const slots = gridSlots;
     if (activeFacs.length && slots.length) {

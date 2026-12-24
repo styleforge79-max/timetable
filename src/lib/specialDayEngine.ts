@@ -1,17 +1,6 @@
 /**
- * SPECIAL DAY ENGINE v4.1 — completely isolated from the weekly scheduler.
- *
- * Architecture:
- * - Global Pass-by-Pass across the whole day (Pass 1 Regular → Pass 2 Class Proxy
- *   → Pass 3 General Proxy → Pass 4 Same-Batch Clubbing) so an earlier-slot proxy
- *   never blocks a later-slot regular lecture.
- * - Scarcity-first (MRV) ordering so divisions/groups with fewer available
- *   teachers get allocated before abundant ones.
- * - Two-phase atomic parallel split across configured groups so half a
- *   division is never left idle and Group 1 never steals Group 2's teacher.
- * - Strict same-batch clubbing (FY with FY, SY with SY, TY with TY ONLY).
- * - Room-availability pre-check in Pass 1 & Pass 2 to prevent infinite loops
- *   when rooms are blocked.
+ * Isolated one-day timetable generator. It only returns a new Special Day plan;
+ * callers persist it separately and never write to main/manual timetables.
  */
 import type {
   Batch,
@@ -32,27 +21,29 @@ import {
   toMin,
   type LectureNeed,
 } from "./scheduler";
-import { hasReservedLab, isRoomEligible, orderRooms } from "./roomRules";
+import { groupsOverlap } from "./groupScope";
+import { UNSUPERVISED_FACULTY_ID } from "./manualEngine";
+import {
+  hasReservedLab,
+  isRoomEligible,
+  lab3Exists,
+  orderRooms,
+} from "./roomRules";
 
 export const GENERAL_PROXY_SUBJECT_ID = "__GENERAL_PROXY__";
 export const isGeneralProxySubject = (subjectId?: string) =>
   subjectId === GENERAL_PROXY_SUBJECT_ID;
 
-const MAX_FAC_PER_DIV_PROXY = 2;
-
 export type FacultyDayMode = "full" | "off" | "custom";
-
 export interface FacultyDayConfig {
   mode: FacultyDayMode;
   start?: string;
   end?: string;
 }
-
 export interface SpecialDaySession {
   name: "Morning" | "Afternoon";
   slots: SlotDef[];
 }
-
 export interface SpecialDayInput {
   day: Day;
   subjects: Subject[];
@@ -61,35 +52,39 @@ export interface SpecialDayInput {
   batches: Batch[];
   labReservationRules?: LabReservationRule[];
   sessions: SpecialDaySession[];
-  respectAvailability: boolean;
+  /** Honor Faculty availability windows and Morning/Afternoon session boundaries. */
+  respectRegularShiftWindows?: boolean;
+  /** Legacy alias retained for callers compiled against the prior engine API. */
+  respectAvailability?: boolean;
+  /** Honor per-division offDays, dayStartSlots/startSlotIndex, and maxEndTime. */
+  respectDivisionWindows?: boolean;
   maxPerFaculty?: number;
   facultyIds?: string[];
   facultySchedule?: Record<string, FacultyDayConfig>;
   classKeys?: string[];
   blockedRoomIds?: string[];
-  skipLabs?: boolean;
-  /** Allow same-class faculty to take an extra lecture of THEIR OWN subject in that scope (default false). */
   allowClassProxy?: boolean;
-  /** Allow any free faculty in the college to take a General Proxy slot (default false). */
   allowGeneralProxy?: boolean;
-  /** If no faculty is free, allow clubbing this division with another division of the SAME year/batch (default false). */
   allowClubbing?: boolean;
-  /** Schedule each configured group alongside common whole-division lectures. */
   bifurcateGroups?: boolean;
+  allowTheoryInFreeLabs?: boolean;
+  allowUnsupervisedLab?: boolean;
 }
-
 export interface SpecialDaySkip {
   subject: string;
   faculty: string;
   divisionLabel: string;
   reason: string;
 }
-
 export interface SpecialDayEntryMeta {
-  tag: "Regular" | "Class Proxy" | "General Proxy" | "Clubbed";
+  tag:
+    | "Regular"
+    | "Class Proxy"
+    | "General Proxy"
+    | "Clubbed"
+    | "Unsupervised Lab";
   note?: string;
 }
-
 export interface SpecialDayResult {
   entries: TimetableEntry[];
   skipped: SpecialDaySkip[];
@@ -101,23 +96,69 @@ interface Busy {
   end: number;
 }
 const overlaps = (a: Busy, b: Busy) => a.start < b.end && b.start < a.end;
-
-const push = (m: Map<string, Busy[]>, key: string, slot: Busy) => {
-  const list = m.get(key) || [];
+const slotKey = (slot: Busy) => `${slot.start}-${slot.end}`;
+const divisionKey = (batchId: string, divisionName: string) =>
+  `${batchId}::${divisionName}`;
+const needKey = (need: LectureNeed) =>
+  `${divisionKey(need.subject.batchId, needDivisionName(need))}::${needGroup(need)}::${need.subject.id}`;
+const push = (map: Map<string, Busy[]>, key: string, slot: Busy) => {
+  const list = map.get(key) || [];
   list.push(slot);
-  m.set(key, list);
+  map.set(key, list);
 };
-const isBusy = (m: Map<string, Busy[]>, key: string, slot: Busy) =>
-  (m.get(key) || []).some((b) => overlaps(b, slot));
+const isBusy = (map: Map<string, Busy[]>, key: string, slot: Busy) =>
+  (map.get(key) || []).some((busy) => overlaps(busy, slot));
 
-function regularAvailableAt(f: Faculty, day: Day, slot: Busy) {
-  const windows = f.availability || [];
-  if (!windows.length) return false;
-  const forDay = windows.filter((w) => w.day === day);
-  const pool = forDay.length ? forDay : windows;
-  return pool.some(
-    (w) => toMin(w.start) <= slot.start && toMin(w.end) >= slot.end,
+function regularAvailableAt(faculty: Faculty, day: Day, slot: Busy) {
+  const windows = (faculty.availability || []).filter(
+    (window) => window.day === day,
   );
+  return windows.some(
+    (window) =>
+      toMin(window.start) <= slot.start && toMin(window.end) >= slot.end,
+  );
+}
+
+function sessionSlotsFor(
+  sessions: SpecialDaySession[],
+  division: Division | undefined,
+  respectRegularShiftWindows: boolean,
+): SlotDef[] {
+  const selected =
+    respectRegularShiftWindows && division
+      ? sessions.filter((session) => session.name === division.shift)
+      : sessions;
+  const unique = new Map<string, SlotDef>();
+  for (const session of selected) {
+    for (const slot of session.slots) unique.set(slotKey(slot), slot);
+  }
+  return [...unique.values()].sort(
+    (a, b) => a.start - b.start || a.end - b.end,
+  );
+}
+
+function slotsForDivision(
+  slots: SlotDef[],
+  division: Division | undefined,
+  day: Day,
+  respectDivisionWindows: boolean,
+): SlotDef[] {
+  if (!respectDivisionWindows || !division) return slots;
+  if (division.offDays?.includes(day)) return [];
+  const dayStart = division.dayStartSlots?.[day];
+  const startIndex =
+    typeof dayStart === "number" && dayStart >= 0
+      ? dayStart
+      : typeof division.startSlotIndex === "number" &&
+          division.startSlotIndex > 0
+        ? division.startSlotIndex
+        : 0;
+  let allowed = startIndex > 0 ? slots.slice(startIndex) : slots;
+  if (division.maxEndTime?.trim()) {
+    const cutoff = toMin(division.maxEndTime);
+    if (cutoff > 0) allowed = allowed.filter((slot) => slot.end <= cutoff);
+  }
+  return allowed;
 }
 
 export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
@@ -128,37 +169,37 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     rooms,
     batches,
     sessions,
-    respectAvailability,
     maxPerFaculty = 0,
     facultySchedule,
-    skipLabs = false,
     allowClassProxy = false,
     allowGeneralProxy = false,
     allowClubbing = false,
     bifurcateGroups = true,
+    allowTheoryInFreeLabs = true,
+    allowUnsupervisedLab = false,
+    respectDivisionWindows = true,
   } = input;
-
+  const respectRegularShiftWindows =
+    input.respectRegularShiftWindows ?? input.respectAvailability ?? false;
   const blockedRooms = new Set(input.blockedRoomIds || []);
-  const activeRooms = rooms.filter((r) => !blockedRooms.has(r.id));
-  const reservedLabExists = hasReservedLab(
-    activeRooms,
-    input.labReservationRules,
-  );
-
-  const legacyFacSet = input.facultyIds?.length
+  const activeRooms = rooms.filter((room) => !blockedRooms.has(room.id));
+  const activeLabs = activeRooms.filter((room) => room.type === "Computer Lab");
+  const reservedLabExists =
+    lab3Exists(activeRooms) ||
+    hasReservedLab(activeRooms, input.labReservationRules);
+  const legacyFacultyFilter = input.facultyIds?.length
     ? new Set(input.facultyIds)
     : null;
   const classFilter = input.classKeys?.length ? new Set(input.classKeys) : null;
 
-  const facBusy = new Map<string, Busy[]>();
+  const facultyBusy = new Map<string, Busy[]>();
   const roomBusy = new Map<string, Busy[]>();
-  const divBusy = new Map<string, Busy[]>();
-  const facCount = new Map<string, number>();
-  const facDivCount = new Map<string, number>(); // `${facId}::${divKey}`
-
   const entries: TimetableEntry[] = [];
   const skipped: SpecialDaySkip[] = [];
   const entryMeta: Record<string, SpecialDayEntryMeta> = {};
+  const facultyDayLoad = new Map<string, number>();
+  const subjectUsedToday = new Set<string>();
+  const clubbedCountByRoomSlot = new Map<string, number>();
 
   interface TargetDiv {
     key: string;
@@ -166,245 +207,217 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
     divisionName: string;
     label: string;
     batch: Batch;
-    div?: Division;
-    session?: SpecialDaySession;
+    division?: Division;
+    slots: SlotDef[];
     needs: LectureNeed[];
-    subGroups: string[];
-    allRegularFacultyIds: Set<string>;
-    commonFacultyIds: Set<string>;
-    groupFacultyIds: Map<string, Set<string>>;
+    groupNames: string[];
+    suppressedLabOnly: boolean;
   }
-
-  const sessionFor = (
-    divisionShift?: string,
-  ): SpecialDaySession | undefined => {
-    const wanted = divisionShift === "Afternoon" ? "Afternoon" : "Morning";
-    return (
-      sessions.find((s) => s.name === wanted && s.slots.length) ||
-      sessions.find((s) => s.slots.length)
-    );
-  };
-
-  // Deduplicate by (subject + faculty + isLab + subGroup) so parallel groups are preserved
-  const allNeeds = buildNeeds(subjects, faculties).filter(
-    (n) => !(skipLabs && n.isLab),
+  const targets: TargetDiv[] = [];
+  const builtNeeds = buildNeeds(subjects, faculties);
+  const allNeeds = builtNeeds.filter(
+    (need) => activeLabs.length > 0 || !need.isLab,
   );
-  const needsByDiv = new Map<string, LectureNeed[]>();
-  for (const n of allNeeds) {
-    const key = `${n.subject.batchId}::${needDivisionName(n)}`;
-    const grp = needGroup(n);
-    const list = needsByDiv.get(key) || [];
+  const rawNeedsByDivision = new Map<string, LectureNeed[]>();
+  for (const need of builtNeeds) {
+    const key = divisionKey(need.subject.batchId, needDivisionName(need));
+    rawNeedsByDivision.set(key, [...(rawNeedsByDivision.get(key) || []), need]);
+  }
+  const needsByDivision = new Map<string, LectureNeed[]>();
+  for (const need of allNeeds) {
+    const key = divisionKey(need.subject.batchId, needDivisionName(need));
+    const list = needsByDivision.get(key) || [];
+    const group = needGroup(need);
     if (
       !list.some(
-        (x) =>
-          x.subject.id === n.subject.id &&
-          x.facultyId === n.facultyId &&
-          x.isLab === n.isLab &&
-          needGroup(x) === grp,
+        (existing) =>
+          existing.subject.id === need.subject.id &&
+          existing.facultyId === need.facultyId &&
+          existing.isLab === need.isLab &&
+          needGroup(existing) === group,
       )
-    ) {
-      list.push(n);
-    }
-    needsByDiv.set(key, list);
+    )
+      list.push(need);
+    needsByDivision.set(key, list);
   }
 
-  const targets: TargetDiv[] = [];
-  for (const b of batches) {
-    const divs = b.divisions?.length ? b.divisions : [undefined];
-    for (const d of divs) {
-      const dn = d?.name || "";
-      const key = `${b.id}::${dn}`;
+  for (const batch of batches) {
+    const divisions: Array<Division | undefined> = batch.divisions?.length
+      ? batch.divisions
+      : [undefined];
+    for (const division of divisions) {
+      const divisionName = division?.name || "";
+      const key = divisionKey(batch.id, divisionName);
       if (classFilter && !classFilter.has(key)) continue;
-      const divNeeds = needsByDiv.get(key) || [];
-      divNeeds.sort((x, y) => {
-        const xEntire = !needGroup(x) ? 0 : 1;
-        const yEntire = !needGroup(y) ? 0 : 1;
-        if (xEntire !== yEntire) return xEntire - yEntire;
-        return (x.isLab ? 1 : 0) - (y.isLab ? 1 : 0);
-      });
-
-      const subGroups = Array.from(
-        new Set(divNeeds.map((n) => needGroup(n)).filter(Boolean)),
+      const slots = slotsForDivision(
+        sessionSlotsFor(sessions, division, respectRegularShiftWindows),
+        division,
+        day,
+        respectDivisionWindows,
       );
-      const isSplit = subGroups.length >= 2;
-
-      const commonFacultyIds = new Set(
-        (isSplit ? divNeeds.filter((n) => !needGroup(n)) : divNeeds).map(
-          (n) => n.facultyId,
-        ),
-      );
-      const groupFacultyIds = new Map<string, Set<string>>();
-      for (const grp of subGroups) {
-        groupFacultyIds.set(
-          grp,
-          new Set(
-            divNeeds
-              .filter((n) => needGroup(n) === grp)
-              .map((n) => n.facultyId),
-          ),
-        );
-      }
-
+      const needs = needsByDivision.get(key) || [];
       targets.push({
         key,
-        batchId: b.id,
-        divisionName: dn,
-        label: `${b.name}${dn ? ` • ${dn}` : ""}`,
-        batch: b,
-        div: d,
-        session: sessionFor(d?.shift),
-        needs: divNeeds,
-        subGroups,
-        allRegularFacultyIds: new Set(divNeeds.map((n) => n.facultyId)),
-        commonFacultyIds,
-        groupFacultyIds,
+        batchId: batch.id,
+        divisionName,
+        label: `${batch.name}${divisionName ? ` • ${divisionName}` : ""}`,
+        batch,
+        division,
+        slots,
+        needs,
+        groupNames: [...new Set(needs.map(needGroup).filter(Boolean))],
+        suppressedLabOnly:
+          activeLabs.length === 0 &&
+          (rawNeedsByDivision.get(key)?.length || 0) > 0 &&
+          (rawNeedsByDivision.get(key) || []).every((need) => need.isLab),
       });
     }
   }
 
-  const allSlotsUnion: SlotDef[] = [];
-  for (const s of sessions) {
-    for (const sl of s.slots) {
+  const isFacultyAllowedAt = (faculty: Faculty, slot: Busy): boolean => {
+    const configured = facultySchedule?.[faculty.id];
+    if (configured?.mode === "off") return false;
+    if (configured?.mode === "custom") {
+      if (!configured.start || !configured.end) return false;
       if (
-        !allSlotsUnion.some((x) => x.start === sl.start && x.end === sl.end)
-      ) {
-        allSlotsUnion.push(sl);
-      }
+        toMin(configured.start) > slot.start ||
+        toMin(configured.end) < slot.end
+      )
+        return false;
     }
-  }
-  allSlotsUnion.sort((a, b) => a.start - b.start || a.end - b.end);
-
-  const isFacultyAllowedAt = (f: Faculty, slot: Busy): boolean => {
-    if (facultySchedule && facultySchedule[f.id]) {
-      const cfg = facultySchedule[f.id];
-      if (cfg.mode === "off") return false;
-      if (cfg.mode === "custom") {
-        if (!cfg.start || !cfg.end) return false;
-        return toMin(cfg.start) <= slot.start && toMin(cfg.end) >= slot.end;
-      }
-    } else if (legacyFacSet && !legacyFacSet.has(f.id)) {
-      return false;
-    }
-    if (respectAvailability && !regularAvailableAt(f, day, slot)) return false;
-    return true;
-  };
-
-  const isFacultyFree = (
-    f: Faculty,
-    slot: Busy,
-    excludeFacIds?: Set<string>,
-    divKeyForProxyCap?: string,
-  ): boolean => {
-    if (excludeFacIds?.has(f.id)) return false;
-    if (!isFacultyAllowedAt(f, slot)) return false;
-    if (isBusy(facBusy, f.id, slot)) return false;
-    if (maxPerFaculty > 0 && (facCount.get(f.id) || 0) >= maxPerFaculty)
-      return false;
     if (
-      divKeyForProxyCap &&
-      (facDivCount.get(`${f.id}::${divKeyForProxyCap}`) || 0) >=
-        MAX_FAC_PER_DIV_PROXY
-    ) {
+      !configured &&
+      legacyFacultyFilter &&
+      !legacyFacultyFilter.has(faculty.id)
+    )
       return false;
-    }
-    return true;
+    if (!respectRegularShiftWindows) return true;
+    if (!regularAvailableAt(faculty, day, slot)) return false;
+    if (faculty.shift === "Visiting") return true;
+    const allowedSessionNames =
+      faculty.shift === "Morning" && faculty.extraAfternoon
+        ? ["Morning", "Afternoon"]
+        : [faculty.shift];
+    const shiftSlots = sessions
+      .filter((session) => allowedSessionNames.includes(session.name))
+      .flatMap((session) => session.slots);
+    return shiftSlots.some(
+      (shiftSlot) => shiftSlot.start <= slot.start && shiftSlot.end >= slot.end,
+    );
   };
+  const isAtDailyCap = (faculty: Faculty) =>
+    maxPerFaculty > 0 && (facultyDayLoad.get(faculty.id) || 0) >= maxPerFaculty;
+  const isFacultyFree = (faculty: Faculty, slot: Busy) =>
+    isFacultyAllowedAt(faculty, slot) &&
+    !isAtDailyCap(faculty) &&
+    !isBusy(facultyBusy, faculty.id, slot);
 
-  const remainingWindowSlots = (f: Faculty, fromStart: number) =>
-    allSlotsUnion.filter(
-      (s) => s.start >= fromStart && isFacultyAllowedAt(f, s),
-    ).length;
-
-  const sortFacultiesSmart = (list: Faculty[], slot: Busy, divKey?: string) =>
+  const adjacentLoad = (faculty: Faculty, slot: Busy) =>
+    entries.some((entry) => {
+      if (entry.facultyId !== faculty.id) return false;
+      const occupied = { start: toMin(entry.start), end: toMin(entry.end) };
+      return occupied.end === slot.start || occupied.start === slot.end;
+    });
+  const sortFaculties = (
+    list: Faculty[],
+    slot: Busy,
+    target: TargetDiv,
+    subjectId?: string,
+  ) =>
     [...list].sort((a, b) => {
-      if (divKey) {
-        const da = facDivCount.get(`${a.id}::${divKey}`) || 0;
-        const db = facDivCount.get(`${b.id}::${divKey}`) || 0;
-        if (da !== db) return da - db;
-      }
-      const remA = remainingWindowSlots(a, slot.start);
-      const remB = remainingWindowSlots(b, slot.start);
-      if (remA !== remB) return remA - remB;
-      const cntA = facCount.get(a.id) || 0;
-      const cntB = facCount.get(b.id) || 0;
-      if (cntA !== cntB) return cntA - cntB;
-      return a.name.localeCompare(b.name);
+      const loadDiff =
+        (facultyDayLoad.get(a.id) || 0) - (facultyDayLoad.get(b.id) || 0);
+      if (loadDiff) return loadDiff;
+      const fatigueDiff =
+        Number(adjacentLoad(a, slot)) - Number(adjacentLoad(b, slot));
+      if (fatigueDiff) return fatigueDiff;
+      const affinity = (faculty: Faculty) =>
+        target.needs.some(
+          (need) =>
+            need.facultyId === faculty.id &&
+            (!subjectId || need.subject.id === subjectId),
+        )
+          ? 0
+          : 1;
+      const affinityDiff = affinity(a) - affinity(b);
+      return affinityDiff || a.name.localeCompare(b.name);
     });
 
-  const pickRoom = (
-    t: TargetDiv,
-    subj: Subject | undefined,
+  const divisionAllows = (target: TargetDiv, group: string, slot: Busy) =>
+    !entries.some(
+      (entry) =>
+        entry.batchId === target.batchId &&
+        (entry.divisionName || "") === target.divisionName &&
+        overlaps({ start: toMin(entry.start), end: toMin(entry.end) }, slot) &&
+        groupsOverlap(entry.subGroup || "", group),
+    );
+  const targetHasPlacement = (target: TargetDiv, slot: Busy) =>
+    entries.some(
+      (entry) =>
+        entry.batchId === target.batchId &&
+        (entry.divisionName || "") === target.divisionName &&
+        overlaps({ start: toMin(entry.start), end: toMin(entry.end) }, slot),
+    );
+
+  const eligibleRooms = (
+    target: TargetDiv,
+    subject: Subject,
+    group: string,
     isLab: boolean,
     slot: Busy,
-    group = "",
-    excludeRoomIds?: Set<string>,
-  ): Room | undefined => {
-    const freeCheck = (r: Room) =>
-      !excludeRoomIds?.has(r.id) && !isBusy(roomBusy, r.id, slot);
-    if (subj) {
-      const eligible = orderRooms(
-        activeRooms.filter((r) =>
-          isRoomEligible(r, {
-            subject: { ...subj, subGroup: group || subj.subGroup },
-            batch: t.batch,
-            division: t.div,
-            divisionName: t.div?.name,
-            group,
-            isLab,
-            day,
-            slot,
-            lab3Exists: reservedLabExists,
-            labReservationRules: input.labReservationRules,
-            minimumCapacity: t.div?.studentCount,
-          }),
-        ),
-        isLab ? undefined : t.div?.roomId,
-      );
-      const strict = eligible.find(freeCheck);
-      if (strict) return strict;
-    }
-
-    if (!isLab) {
-      const fallback = orderRooms(
-        activeRooms.filter(
-          (r) =>
-            r.type === "Lecture Room" &&
-            (t.div?.studentCount === undefined ||
-              (r.capacity !== undefined && r.capacity >= t.div.studentCount)),
-        ),
-        t.div?.roomId,
-      );
-      return fallback.find(freeCheck);
-    }
-    return undefined;
+    permitTheoryInLab = false,
+  ) => {
+    const query = {
+      subject: { ...subject, subGroup: group || subject.subGroup },
+      batch: target.batch,
+      division: target.division,
+      divisionName: target.divisionName,
+      group,
+      isLab,
+      allowTheoryInLab: permitTheoryInLab,
+      day,
+      slot,
+      lab3Exists: reservedLabExists,
+      labReservationRules: input.labReservationRules,
+      minimumCapacity: target.division?.studentCount,
+    };
+    return orderRooms(
+      activeRooms.filter(
+        (room) =>
+          (permitTheoryInLab
+            ? room.type === "Computer Lab"
+            : isLab
+              ? room.type === "Computer Lab"
+              : room.type === "Lecture Room") && isRoomEligible(room, query),
+      ),
+      target.division?.roomId,
+    );
   };
-
-  const subjectCountByScope = new Map<string, Map<string, number>>();
-  const scopeKey = (divKey: string, group = "") => `${divKey}::${group}`;
-  const getSubjCount = (divKey: string, group: string, subjId: string) =>
-    subjectCountByScope.get(scopeKey(divKey, group))?.get(subjId) || 0;
-  const incSubjCount = (divKey: string, group: string, subjId: string) => {
-    const sk = scopeKey(divKey, group);
-    const m = subjectCountByScope.get(sk) || new Map<string, number>();
-    m.set(subjId, (m.get(subjId) || 0) + 1);
-    subjectCountByScope.set(sk, m);
-  };
-
-  const splitSlotsByDiv = new Map<string, number>();
-  const commonSlotsByDiv = new Map<string, number>();
-  const clubbedCountByRoomSlot = new Map<string, number>();
+  const freeRoomsForNeed = (
+    target: TargetDiv,
+    need: LectureNeed,
+    slot: Busy,
+    permitTheoryInLab = false,
+  ) =>
+    eligibleRooms(
+      target,
+      need.subject,
+      needGroup(need),
+      need.isLab,
+      slot,
+      permitTheoryInLab,
+    ).filter((room) => !isBusy(roomBusy, room.id, slot));
 
   const recordPlacement = (
-    t: TargetDiv,
-    subj: Subject | undefined,
-    fac: Faculty,
+    target: TargetDiv,
+    subject: Subject | undefined,
+    facultyId: string,
     room: Room,
     isLab: boolean,
     slot: Busy,
     meta: SpecialDayEntryMeta,
-    isClubbed = false,
-    subGroup = "",
-    markDivBusy = true,
+    group = "",
+    reserveResources = true,
   ) => {
     const id = crypto.randomUUID();
     entries.push({
@@ -412,536 +425,536 @@ export function generateSpecialDay(input: SpecialDayInput): SpecialDayResult {
       day,
       start: toHM(slot.start),
       end: toHM(slot.end),
-      subjectId: subj ? subj.id : GENERAL_PROXY_SUBJECT_ID,
-      facultyId: fac.id,
+      subjectId: subject?.id || GENERAL_PROXY_SUBJECT_ID,
+      facultyId,
       roomId: room.id,
-      batchId: t.batchId,
-      divisionName: t.divisionName || undefined,
-      subGroup: subGroup || undefined,
+      batchId: target.batchId,
+      divisionName: target.divisionName || undefined,
+      subGroup: group || undefined,
       isLab,
-      preferredRoomId: t.div?.roomId,
-      temporaryRoom: !isLab && !!t.div?.roomId && t.div.roomId !== room.id,
+      preferredRoomId: target.division?.roomId,
+      temporaryRoom:
+        (!isLab && room.type === "Computer Lab") ||
+        (!!target.division?.roomId && target.division.roomId !== room.id),
     });
     entryMeta[id] = meta;
-    if (!isClubbed) {
-      push(facBusy, fac.id, slot);
+    if (reserveResources) {
+      if (facultyId !== UNSUPERVISED_FACULTY_ID) {
+        push(facultyBusy, facultyId, slot);
+        facultyDayLoad.set(facultyId, (facultyDayLoad.get(facultyId) || 0) + 1);
+      }
       push(roomBusy, room.id, slot);
-      facCount.set(fac.id, (facCount.get(fac.id) || 0) + 1);
-      const fdk = `${fac.id}::${t.key}`;
-      facDivCount.set(fdk, (facDivCount.get(fdk) || 0) + 1);
     }
-    if (markDivBusy) push(divBusy, t.key, slot);
-    if (subj) incSubjCount(t.key, subGroup, subj.id);
+    if (subject && meta.tag === "Regular")
+      subjectUsedToday.add(`${target.key}::${group}::${subject.id}`);
   };
 
-  const pickFacultyOwnNeed = (
-    t: TargetDiv,
-    facId: string,
-    group = "",
-  ): LectureNeed | undefined => {
-    const scopeNeeds = group
-      ? t.needs.filter((n) => n.facultyId === facId && needGroup(n) === group)
-      : t.subGroups.length >= 2
-        ? t.needs.filter((n) => n.facultyId === facId && !needGroup(n))
-        : t.needs.filter((n) => n.facultyId === facId);
-
-    if (!scopeNeeds.length) return undefined;
-    return [...scopeNeeds].sort((a, b) => {
-      const labDiff = (a.isLab ? 1 : 0) - (b.isLab ? 1 : 0);
-      if (labDiff !== 0) return labDiff;
-      const cDiff =
-        getSubjCount(t.key, group, a.subject.id) -
-        getSubjCount(t.key, group, b.subject.id);
-      if (cDiff !== 0) return cDiff;
-      return a.subject.name.localeCompare(b.subject.name);
-    })[0];
-  };
-
-  interface PlannedGroupPick {
-    group: string;
-    subj?: Subject;
-    fac: Faculty;
-    room: Room;
-    isLab: boolean;
-    meta: SpecialDayEntryMeta;
-  }
-
-  /**
-   * Two-phase atomic parallel split planner:
-   * - Phase A1: Match Regular (unused subject) for ALL sub-groups first.
-   * - Phase A2: If `maxTier !== "regular"` & `allowClassProxy`, fill missing group(s)
-   *   with that group's faculty's OWN subject (respecting MAX_FAC_PER_DIV_PROXY).
-   * - Phase B: Only if `maxTier === "general"` AND at least 1 group already got a real
-   *   teacher, fill remaining group with General Proxy (never 2 General Proxies).
-   */
-  const tryPlanParallelSplit = (
-    t: TargetDiv,
+  const availableCandidateNeeds = (
+    target: TargetDiv,
     slot: Busy,
-    maxTier: "regular" | "class" | "general",
-  ): PlannedGroupPick[] | null => {
-    if (!bifurcateGroups || t.subGroups.length < 2) return null;
-    const matched = new Map<string, PlannedGroupPick>();
-    const tempFac = new Set<string>();
-    const tempRoom = new Set<string>();
-
-    // Phase A1: Regular (unused subject) for every subGroup first
-    for (const grp of t.subGroups) {
-      const grpNeeds = t.needs.filter((n) => needGroup(n) === grp);
-      const p1Pool = grpNeeds.filter((n) => {
-        if (getSubjCount(t.key, grp, n.subject.id) > 0) return false;
-        const fac = faculties.find((f) => f.id === n.facultyId);
-        return fac ? isFacultyFree(fac, slot, tempFac) : false;
-      });
-
-      p1Pool.sort((a, b) => {
-        const fa = faculties.find((f) => f.id === a.facultyId)!;
-        const fb = faculties.find((f) => f.id === b.facultyId)!;
-        const remDiff =
-          remainingWindowSlots(fa, slot.start) -
-          remainingWindowSlots(fb, slot.start);
-        if (remDiff !== 0) return remDiff;
-        return (facCount.get(fa.id) || 0) - (facCount.get(fb.id) || 0);
-      });
-
-      for (const n of p1Pool) {
-        const fac = faculties.find((f) => f.id === n.facultyId)!;
-        const room = pickRoom(t, n.subject, n.isLab, slot, grp, tempRoom);
-        if (room) {
-          matched.set(grp, {
-            group: grp,
-            subj: n.subject,
-            fac,
-            room,
-            isLab: n.isLab,
-            meta: { tag: "Regular" },
-          });
-          tempFac.add(fac.id);
-          tempRoom.add(room.id);
-          break;
-        }
-      }
-    }
-
-    // Phase A2: Class Proxy (same-group own subject extra lecture) if tier allows
-    if (maxTier !== "regular" && allowClassProxy) {
-      for (const grp of t.subGroups) {
-        if (matched.has(grp)) continue;
-        const grpFacSet = t.groupFacultyIds.get(grp) || new Set<string>();
-        const freeGrpFacs = sortFacultiesSmart(
-          faculties.filter(
-            (f) =>
-              grpFacSet.has(f.id) && isFacultyFree(f, slot, tempFac, t.key),
-          ),
-          slot,
-          t.key,
-        );
-        for (const fac of freeGrpFacs) {
-          const own = pickFacultyOwnNeed(t, fac.id, grp);
-          if (!own) continue;
-          const room = pickRoom(t, own.subject, false, slot, grp, tempRoom);
-          if (room) {
-            matched.set(grp, {
-              group: grp,
-              subj: own.subject,
-              fac,
-              room,
-              isLab: false,
-              meta: { tag: "Class Proxy", note: `Extra lecture for ${grp}` },
-            });
-            tempFac.add(fac.id);
-            tempRoom.add(room.id);
-            break;
-          }
-        }
-      }
-    }
-
-    // Phase B: General Proxy — ONLY if at least 1 group got a real teacher (never 2 General Proxies)
-    if (
-      maxTier === "general" &&
-      allowGeneralProxy &&
-      matched.size > 0 &&
-      matched.size < t.subGroups.length
-    ) {
-      for (const grp of t.subGroups) {
-        if (matched.has(grp)) continue;
-        const freeAny = sortFacultiesSmart(
-          faculties.filter((f) => isFacultyFree(f, slot, tempFac, t.key)),
-          slot,
-          t.key,
-        );
-        for (const fac of freeAny) {
-          const room = pickRoom(t, undefined, false, slot, grp, tempRoom);
-          if (room) {
-            matched.set(grp, {
-              group: grp,
-              subj: undefined,
-              fac,
-              room,
-              isLab: false,
-              meta: { tag: "General Proxy", note: `Covering ${grp}` },
-            });
-            tempFac.add(fac.id);
-            tempRoom.add(room.id);
-            break;
-          }
-        }
-      }
-    }
-
-    if (matched.size < t.subGroups.length) return null;
-    return t.subGroups.map((grp) => matched.get(grp)!);
+    options: {
+      groupsOnly?: boolean;
+      unusedOnly?: boolean;
+      labsOnly?: boolean;
+    } = {},
+  ) =>
+    target.needs.filter((need) => {
+      const group = needGroup(need);
+      if (options.groupsOnly && !group) return false;
+      if (options.groupsOnly === false && group) return false;
+      if (options.unusedOnly && subjectUsedToday.has(needKey(need)))
+        return false;
+      if (options.labsOnly && !need.isLab) return false;
+      const faculty = faculties.find(
+        (candidate) => candidate.id === need.facultyId,
+      );
+      return (
+        !!faculty &&
+        isFacultyFree(faculty, slot) &&
+        divisionAllows(target, group, slot)
+      );
+    });
+  const compareNeeds =
+    (target: TargetDiv, slot: Busy) => (a: LectureNeed, b: LectureNeed) => {
+      // Scarce practical rooms are assigned first, preserving classrooms for theory-only classes.
+      if (a.isLab !== b.isLab) return a.isLab ? -1 : 1;
+      const facA = faculties.find((faculty) => faculty.id === a.facultyId)!;
+      const facB = faculties.find((faculty) => faculty.id === b.facultyId)!;
+      const loadDiff =
+        (facultyDayLoad.get(facA.id) || 0) - (facultyDayLoad.get(facB.id) || 0);
+      if (loadDiff) return loadDiff;
+      const fatigueDiff =
+        Number(adjacentLoad(facA, slot)) - Number(adjacentLoad(facB, slot));
+      if (fatigueDiff) return fatigueDiff;
+      const roomsA = freeRoomsForNeed(target, a, slot).length;
+      const roomsB = freeRoomsForNeed(target, b, slot).length;
+      return roomsA - roomsB || a.subject.name.localeCompare(b.subject.name);
+    };
+  const placeRegular = (
+    target: TargetDiv,
+    slot: Busy,
+    need: LectureNeed,
+    room: Room,
+    note?: string,
+  ) => {
+    const faculty = faculties.find(
+      (candidate) => candidate.id === need.facultyId,
+    )!;
+    recordPlacement(
+      target,
+      need.subject,
+      faculty.id,
+      room,
+      need.isLab,
+      slot,
+      { tag: "Regular", ...(note ? { note } : {}) },
+      needGroup(need),
+    );
   };
 
-  const commitSplit = (t: TargetDiv, slot: Busy, picks: PlannedGroupPick[]) => {
-    picks.forEach((p, idx) =>
-      recordPlacement(
-        t,
-        p.subj,
-        p.fac,
-        p.room,
-        p.isLab,
-        slot,
-        p.meta,
-        false,
-        p.group,
-        idx === picks.length - 1,
+  const allSlots = new Map<string, SlotDef>();
+  for (const target of targets)
+    for (const slot of target.slots) allSlots.set(slotKey(slot), slot);
+  const orderedSlots = [...allSlots.values()].sort(
+    (a, b) => a.start - b.start || a.end - b.end,
+  );
+
+  for (const slot of orderedSlots) {
+    const activeTargets = targets.filter((target) =>
+      target.slots.some(
+        (candidate) =>
+          candidate.start === slot.start && candidate.end === slot.end,
       ),
     );
-    splitSlotsByDiv.set(t.key, (splitSlotsByDiv.get(t.key) || 0) + 1);
-  };
+    if (!activeTargets.length) continue;
 
-  const getRegularCommonCandidates = (
-    t: TargetDiv,
-    slot: Busy,
-  ): LectureNeed[] => {
-    const baseNeeds =
-      t.subGroups.length >= 2 ? t.needs.filter((n) => !needGroup(n)) : t.needs;
-    return baseNeeds
-      .filter((n) => {
-        if (getSubjCount(t.key, needGroup(n), n.subject.id) > 0) return false;
-        const fac = faculties.find((f) => f.id === n.facultyId);
-        return fac ? isFacultyFree(fac, slot) : false;
-      })
-      .sort((a, b) => {
-        const fa = faculties.find((f) => f.id === a.facultyId)!;
-        const fb = faculties.find((f) => f.id === b.facultyId)!;
-        const remDiff =
-          remainingWindowSlots(fa, slot.start) -
-          remainingWindowSlots(fb, slot.start);
-        if (remDiff !== 0) return remDiff;
-        return (facCount.get(fa.id) || 0) - (facCount.get(fb.id) || 0);
-      });
-  };
-
-  for (const t of targets) {
-    if (!t.session || !t.session.slots.length) {
-      skipped.push({
-        subject: "All",
-        faculty: "—",
-        divisionLabel: t.label,
-        reason: "No periods configured for this class's shift.",
-      });
-    }
-  }
-
-  // Build all (target, slot) tasks across the entire day
-  interface SlotTask {
-    t: TargetDiv;
-    slot: Busy;
-  }
-  const allTasks: SlotTask[] = [];
-  for (const t of targets) {
-    for (const slot of t.session?.slots || []) {
-      allTasks.push({ t, slot });
-    }
-  }
-
-  const openTasks = () =>
-    allTasks.filter(({ t, slot }) => !isBusy(divBusy, t.key, slot));
-
-  // =========================================================================
-  // GLOBAL PASS 1: ALL REGULAR LECTURES ACROSS THE WHOLE DAY (Scarcity-First)
-  // =========================================================================
-  while (true) {
-    const candidates: {
-      task: SlotTask;
-      commonOpts: LectureNeed[];
-      splitPlan: PlannedGroupPick[] | null;
-      optionCount: number;
-    }[] = [];
-
-    for (const task of openTasks()) {
-      const { t, slot } = task;
-      // Only include regular candidates that ALSO have a free eligible room
-      const commonOpts = getRegularCommonCandidates(t, slot).filter(
-        (n) => !!pickRoom(t, n.subject, n.isLab, slot, needGroup(n)),
-      );
-      const splitPlan =
-        bifurcateGroups && t.subGroups.length >= 2
-          ? tryPlanParallelSplit(t, slot, "regular")
-          : null;
-      const optionCount = commonOpts.length + (splitPlan ? 1 : 0);
-      if (optionCount > 0) {
-        candidates.push({ task, commonOpts, splitPlan, optionCount });
-      }
-    }
-
-    if (!candidates.length) break;
-
-    // Pick the most constrained (target, slot) first so scarce divisions never lose teachers
-    candidates.sort((a, b) => {
-      if (a.optionCount !== b.optionCount) return a.optionCount - b.optionCount;
-      const facDiff =
-        a.task.t.allRegularFacultyIds.size - b.task.t.allRegularFacultyIds.size;
-      if (facDiff !== 0) return facDiff;
-      return a.task.slot.start - b.task.slot.start;
-    });
-
-    const best = candidates[0];
-    const { t, slot } = best.task;
-    const splitCnt = splitSlotsByDiv.get(t.key) || 0;
-    const commonCnt = commonSlotsByDiv.get(t.key) || 0;
-    const hasCommonNeeds = t.needs.some((n) => !needGroup(n));
-
-    const tryCommon = () => {
-      for (const n of best.commonOpts) {
-        const fac = faculties.find((f) => f.id === n.facultyId)!;
-        const room = pickRoom(t, n.subject, n.isLab, slot, needGroup(n));
-        if (room) {
-          recordPlacement(
-            t,
-            n.subject,
-            fac,
-            room,
-            n.isLab,
-            slot,
-            { tag: "Regular" },
-            false,
-            needGroup(n),
-          );
-          commonSlotsByDiv.set(t.key, commonCnt + 1);
-          return true;
-        }
-      }
-      return false;
-    };
-
-    let placed = false;
-    const wantSplitFirst =
-      !!best.splitPlan && (!hasCommonNeeds || splitCnt <= commonCnt);
-    if (wantSplitFirst && best.splitPlan) {
-      commitSplit(t, slot, best.splitPlan);
-      placed = true;
-    } else if (tryCommon()) {
-      placed = true;
-    } else if (best.splitPlan) {
-      commitSplit(t, slot, best.splitPlan);
-      placed = true;
-    }
-
-    if (!placed) break;
-  }
-
-  // =========================================================================
-  // GLOBAL PASS 2: CLASS PROXY (OPT-IN — Own Subject Extra Lecture, Max 2/div)
-  // =========================================================================
-  if (allowClassProxy) {
-    while (true) {
-      const candidates: {
-        task: SlotTask;
-        splitPlan: PlannedGroupPick[] | null;
-        commonFacs: Faculty[];
-        optionCount: number;
-      }[] = [];
-
-      for (const task of openTasks()) {
-        const { t, slot } = task;
-        const splitPlan =
-          bifurcateGroups && t.subGroups.length >= 2
-            ? tryPlanParallelSplit(t, slot, "class")
-            : null;
-        const commonFacs = sortFacultiesSmart(
-          faculties.filter((f) => {
-            if (
-              !t.commonFacultyIds.has(f.id) ||
-              !isFacultyFree(f, slot, undefined, t.key)
-            )
-              return false;
-            const own = pickFacultyOwnNeed(t, f.id, "");
-            return !!own && !!pickRoom(t, own.subject, false, slot);
-          }),
-          slot,
-          t.key,
+    // Phase A: at most one first placement per active division. Constrained/group-only
+    // divisions go first; lab-capable subjects are selected before theory.
+    const phaseA = activeTargets
+      .map((target) => {
+        const choices = availableCandidateNeeds(target, slot, {
+          unusedOnly: true,
+        });
+        const roomCounts = choices.map(
+          (need) => freeRoomsForNeed(target, need, slot).length,
         );
-        const optionCount = commonFacs.length + (splitPlan ? 1 : 0);
-        if (optionCount > 0) {
-          candidates.push({ task, splitPlan, commonFacs, optionCount });
-        }
-      }
-
-      if (!candidates.length) break;
-
-      candidates.sort((a, b) => {
-        if (a.optionCount !== b.optionCount)
-          return a.optionCount - b.optionCount;
-        return a.task.slot.start - b.task.slot.start;
-      });
-
-      const best = candidates[0];
-      const { t, slot } = best.task;
-      let placed = false;
-
-      if (best.splitPlan) {
-        commitSplit(t, slot, best.splitPlan);
-        placed = true;
-      }
-
-      if (!placed) {
-        for (const fac of best.commonFacs) {
-          const own = pickFacultyOwnNeed(t, fac.id, "");
-          if (!own) continue;
-          const room = pickRoom(t, own.subject, false, slot);
-          if (room) {
-            recordPlacement(t, own.subject, fac, room, false, slot, {
-              tag: "Class Proxy",
-              note: "Own subject extra lecture",
-            });
-            commonSlotsByDiv.set(t.key, (commonSlotsByDiv.get(t.key) || 0) + 1);
-            placed = true;
-            break;
-          }
-        }
-      }
-
-      if (!placed) break;
-    }
-  }
-
-  // =========================================================================
-  // GLOBAL PASS 3: GENERAL PROXY (OPT-IN — Any Free Faculty, No Fake Subject)
-  // =========================================================================
-  if (allowGeneralProxy) {
-    for (const { t, slot } of openTasks().sort(
-      (a, b) => a.slot.start - b.slot.start,
-    )) {
-      if (bifurcateGroups && t.subGroups.length >= 2) {
-        const picks = tryPlanParallelSplit(t, slot, "general");
-        if (picks) {
-          commitSplit(t, slot, picks);
-          continue;
-        }
-      }
-
-      const freeAnyFacs = sortFacultiesSmart(
-        faculties.filter((f) => isFacultyFree(f, slot, undefined, t.key)),
-        slot,
-        t.key,
+        return {
+          target,
+          choices: choices.sort(compareNeeds(target, slot)),
+          minRooms: roomCounts.length
+            ? Math.min(...roomCounts)
+            : Number.POSITIVE_INFINITY,
+          groupOnly:
+            choices.length > 0 && choices.every((need) => !!needGroup(need)),
+        };
+      })
+      .sort(
+        (a, b) =>
+          a.minRooms - b.minRooms ||
+          Number(b.groupOnly) - Number(a.groupOnly) ||
+          a.choices.length - b.choices.length ||
+          a.target.label.localeCompare(b.target.label),
       );
-      for (const fac of freeAnyFacs) {
-        const room = pickRoom(t, undefined, false, slot);
-        if (room) {
-          recordPlacement(t, undefined, fac, room, false, slot, {
-            tag: "General Proxy",
-            note: "Free faculty covering slot",
-          });
-          commonSlotsByDiv.set(t.key, (commonSlotsByDiv.get(t.key) || 0) + 1);
+
+    for (const { target, choices } of phaseA) {
+      if (targetHasPlacement(target, slot)) continue;
+      for (const need of choices) {
+        const room = freeRoomsForNeed(target, need, slot)[0];
+        if (!room) continue;
+        placeRegular(target, slot, need, room);
+        break;
+      }
+    }
+
+    // Phase B: if regular theory has no eligible free classroom, use only a wholly
+    // unoccupied eligible lab. All regular practical placements happened in Phase A.
+    if (allowTheoryInFreeLabs) {
+      for (const target of activeTargets) {
+        if (targetHasPlacement(target, slot)) continue;
+        const theories = availableCandidateNeeds(target, slot, {
+          unusedOnly: true,
+        })
+          .filter((need) => !need.isLab)
+          .sort(compareNeeds(target, slot));
+        for (const need of theories) {
+          const freeClassrooms = freeRoomsForNeed(target, need, slot);
+          if (freeClassrooms.length) continue;
+          const freeLabs = freeRoomsForNeed(target, need, slot, true).filter(
+            (room) => room.type === "Computer Lab",
+          );
+          if (!freeLabs.length) continue;
+          placeRegular(target, slot, need, freeLabs[0], "Lab as Room");
           break;
         }
       }
     }
-  }
 
-  // =========================================================================
-  // GLOBAL PASS 4: SAME-BATCH CLUBBING ONLY (FY-FY, SY-SY, TY-TY ONLY!)
-  // =========================================================================
-  for (const { t, slot } of openTasks().sort(
-    (a, b) => a.slot.start - b.slot.start,
-  )) {
-    let clubbed = false;
-    if (allowClubbing) {
-      const sameBatchHosts = entries.filter(
-        (e) =>
-          e.batchId === t.batchId &&
-          !e.isLab &&
-          !e.subGroup &&
-          !isGeneralProxySubject(e.subjectId) &&
-          toMin(e.start) === slot.start &&
-          toMin(e.end) === slot.end,
-      );
-
-      for (const host of sameBatchHosts) {
-        const rk = `${host.roomId}:${slot.start}`;
-        const already = clubbedCountByRoomSlot.get(rk) || 0;
-        if (already >= 1) continue; // Max 2 divisions of same year per clubbed room
-        const hostFac = faculties.find((f) => f.id === host.facultyId);
-        const hostRoom = rooms.find((r) => r.id === host.roomId);
-        const hostSubj = subjects.find((s) => s.id === host.subjectId);
-        if (hostFac && hostRoom && hostSubj) {
-          const hostLabel = `${t.batch.name}${host.divisionName ? ` • ${host.divisionName}` : ""}`;
+    // Fallback ladder: class proxy, general proxy, clubbing, then unsupervised lab.
+    if (allowClassProxy) {
+      for (const target of activeTargets) {
+        if (targetHasPlacement(target, slot)) continue;
+        const candidates = target.needs
+          .flatMap((need) => {
+            const faculty = faculties.find(
+              (candidate) => candidate.id === need.facultyId,
+            );
+            if (
+              !faculty ||
+              !isFacultyFree(faculty, slot) ||
+              !divisionAllows(target, needGroup(need), slot)
+            )
+              return [];
+            let room: Room | undefined = freeRoomsForNeed(
+              target,
+              need,
+              slot,
+            )[0];
+            let note: string | undefined;
+            if (!room && !need.isLab && allowTheoryInFreeLabs) {
+              room = freeRoomsForNeed(target, need, slot, true).find(
+                (candidate) => candidate.type === "Computer Lab",
+              );
+              if (room) note = "Lab as Room";
+            }
+            if (!room) return [];
+            return [{ need, faculty, room, note }];
+          })
+          .sort((a, b) => {
+            const loadDiff =
+              (facultyDayLoad.get(a.faculty.id) || 0) -
+              (facultyDayLoad.get(b.faculty.id) || 0);
+            if (loadDiff) return loadDiff;
+            const fatigueDiff =
+              Number(adjacentLoad(a.faculty, slot)) -
+              Number(adjacentLoad(b.faculty, slot));
+            if (fatigueDiff) return fatigueDiff;
+            return compareNeeds(target, slot)(a.need, b.need);
+          });
+        const pick = candidates[0];
+        if (pick) {
           recordPlacement(
-            t,
-            hostSubj,
-            hostFac,
-            hostRoom,
-            false,
+            target,
+            pick.need.subject,
+            pick.faculty.id,
+            pick.room,
+            pick.need.isLab,
             slot,
             {
-              tag: "Clubbed",
-              note: `Combined with ${hostLabel} in ${hostRoom.name}`,
+              tag: "Class Proxy",
+              note: pick.note || "Same-class subject extra lecture",
             },
-            true,
+            needGroup(pick.need),
           );
-          clubbedCountByRoomSlot.set(rk, already + 1);
-          clubbed = true;
+        }
+      }
+    }
+
+    if (allowGeneralProxy) {
+      for (const target of activeTargets) {
+        if (targetHasPlacement(target, slot)) continue;
+        const proxySubject =
+          target.needs[0]?.subject ||
+          subjects.find((subject) => subject.batchId === target.batchId) ||
+          ({
+            id: GENERAL_PROXY_SUBJECT_ID,
+            name: "General Proxy",
+            batchId: target.batchId,
+            theoryCredits: 0,
+            practicalCredits: 0,
+            facultyIds: [],
+          } satisfies Subject);
+        const freeFaculties = sortFaculties(
+          faculties.filter(
+            (faculty) =>
+              isFacultyFree(faculty, slot) && divisionAllows(target, "", slot),
+          ),
+          slot,
+          target,
+        );
+        for (const faculty of freeFaculties) {
+          const generalNeed: LectureNeed = {
+            id: `general:${target.key}`,
+            key: `general:${target.key}`,
+            subject: proxySubject,
+            facultyId: faculty.id,
+            isLab: false,
+            seq: 0,
+            priority: 0,
+            divisionName: target.divisionName,
+            group: "",
+          };
+          let room: Room | undefined = freeRoomsForNeed(
+            target,
+            generalNeed,
+            slot,
+          )[0];
+          let note: string | undefined;
+          if (!room && allowTheoryInFreeLabs) {
+            room = freeRoomsForNeed(target, generalNeed, slot, true).find(
+              (candidate) => candidate.type === "Computer Lab",
+            );
+            if (room) note = "Lab as Room";
+          }
+          if (!room) continue;
+          recordPlacement(target, undefined, faculty.id, room, false, slot, {
+            tag: "General Proxy",
+            note: note || "Free faculty covering this class",
+          });
           break;
         }
       }
     }
 
-    if (!clubbed) {
-      const anyFreeFacForDiv = faculties.some((f) =>
-        isFacultyFree(f, slot, undefined, t.key),
+    if (allowClubbing) {
+      for (const target of activeTargets) {
+        if (targetHasPlacement(target, slot)) continue;
+        const hosts = entries.filter(
+          (entry) =>
+            entry.batchId === target.batchId &&
+            !entry.subGroup &&
+            !entry.isLab &&
+            !isGeneralProxySubject(entry.subjectId) &&
+            toMin(entry.start) === slot.start &&
+            toMin(entry.end) === slot.end &&
+            (entry.divisionName || "") !== target.divisionName &&
+            entryMeta[entry.id]?.tag !== "Clubbed",
+        );
+        const host = hosts.find((entry) => {
+          const hostDivision = target.batch.divisions?.find(
+            (division) => division.name === (entry.divisionName || ""),
+          );
+          return hostDivision?.shift === target.division?.shift;
+        });
+        if (!host) continue;
+        const roomSlotKey = `${host.roomId}::${slotKey(slot)}`;
+        if ((clubbedCountByRoomSlot.get(roomSlotKey) || 0) >= 1) continue;
+        const hostSubject = subjects.find(
+          (subject) => subject.id === host.subjectId,
+        );
+        const hostFaculty = faculties.find(
+          (faculty) => faculty.id === host.facultyId,
+        );
+        const hostRoom = activeRooms.find((room) => room.id === host.roomId);
+        if (!hostSubject || !hostFaculty || !hostRoom) continue;
+        const otherDivision = host.divisionName || target.batch.name;
+        recordPlacement(
+          target,
+          hostSubject,
+          hostFaculty.id,
+          hostRoom,
+          false,
+          slot,
+          {
+            tag: "Clubbed",
+            note: `Clubbed with ${otherDivision} — verify seating capacity`,
+          },
+          "",
+          false,
+        );
+        clubbedCountByRoomSlot.set(
+          roomSlotKey,
+          (clubbedCountByRoomSlot.get(roomSlotKey) || 0) + 1,
+        );
+      }
+    }
+
+    if (allowUnsupervisedLab) {
+      const anyFacultyFree = faculties.some((faculty) =>
+        isFacultyFree(faculty, slot),
       );
-      const anyFreeFacOverall = faculties.some((f) => isFacultyFree(f, slot));
-      const anyFreeRoom = activeRooms.some(
-        (r) => r.type !== "Computer Lab" && !isBusy(roomBusy, r.id, slot),
+      if (!anyFacultyFree) {
+        for (const target of activeTargets) {
+          if (targetHasPlacement(target, slot)) continue;
+          const needs = target.needs.length
+            ? target.needs
+            : allNeeds.filter(
+                (need) => need.subject.batchId === target.batchId,
+              );
+          const labChoice = needs
+            .filter((need) => divisionAllows(target, needGroup(need), slot))
+            .map((need) => ({
+              need,
+              rooms: eligibleRooms(
+                target,
+                need.subject,
+                needGroup(need),
+                true,
+                slot,
+              ).filter((room) => !isBusy(roomBusy, room.id, slot)),
+            }))
+            .filter((pick) => pick.rooms.length)
+            .sort(
+              (a, b) =>
+                a.rooms.length - b.rooms.length ||
+                compareNeeds(target, slot)(a.need, b.need),
+            )[0];
+          if (!labChoice) continue;
+          recordPlacement(
+            target,
+            labChoice.need.subject,
+            UNSUPERVISED_FACULTY_ID,
+            labChoice.rooms[0],
+            true,
+            slot,
+            {
+              tag: "Unsupervised Lab",
+              note: "Self-study / supervision required",
+            },
+            needGroup(labChoice.need),
+          );
+        }
+      }
+    }
+
+    // Phase C: only after every active division has one placement, schedule the
+    // remaining non-overlapping group sessions into leftover rooms/labs.
+    if (
+      bifurcateGroups &&
+      activeTargets.every((target) => targetHasPlacement(target, slot))
+    ) {
+      const groupTargets = activeTargets
+        .filter(
+          (target) =>
+            !entries.some(
+              (entry) =>
+                entry.batchId === target.batchId &&
+                (entry.divisionName || "") === target.divisionName &&
+                overlaps(
+                  { start: toMin(entry.start), end: toMin(entry.end) },
+                  slot,
+                ) &&
+                !entry.subGroup,
+            ),
+        )
+        .sort(
+          (a, b) =>
+            a.groupNames.length - b.groupNames.length ||
+            a.label.localeCompare(b.label),
+        );
+      for (const target of groupTargets) {
+        const choices = availableCandidateNeeds(target, slot, {
+          groupsOnly: true,
+          unusedOnly: true,
+        }).sort(compareNeeds(target, slot));
+        for (const need of choices) {
+          let room: Room | undefined = freeRoomsForNeed(target, need, slot)[0];
+          let note: string | undefined;
+          if (!room && !need.isLab && allowTheoryInFreeLabs) {
+            room = freeRoomsForNeed(target, need, slot, true).find(
+              (candidate) => candidate.type === "Computer Lab",
+            );
+            if (room) note = "Lab as Room";
+          }
+          if (!room) continue;
+          placeRegular(target, slot, need, room, note);
+          break;
+        }
+      }
+    }
+
+    // Report only genuinely active, still-unfilled divisions; off-days and time
+    // windows were removed from the task list above and can never become errors.
+    for (const target of activeTargets) {
+      if (targetHasPlacement(target, slot)) continue;
+      if (target.suppressedLabOnly && !allowClassProxy && !allowGeneralProxy)
+        continue;
+      const activeFaculties = faculties.filter((faculty) =>
+        isFacultyAllowedAt(faculty, slot),
       );
-      let reason = `Slot ${toHM(slot.start)}–${toHM(slot.end)}: `;
-      if (!anyFreeFacOverall) {
-        reason += allowClubbing
-          ? `No free faculty and no same-year (${t.batch.name}) common lecture available to club with.`
-          : "No free faculty available in this slot (all are busy, OFF, or outside custom time window).";
-      } else if (!anyFreeFacForDiv) {
-        reason += `Free faculty already reached max ${MAX_FAC_PER_DIV_PROXY} lectures/day limit for this class.`;
-      } else if (!anyFreeRoom) {
-        reason += "No free classroom available (check blocked rooms).";
-      } else if (!allowClassProxy && !allowGeneralProxy) {
-        reason +=
-          "No regular subject faculty free (enable Class Proxy or General Proxy if approved).";
-      } else if (!allowGeneralProxy) {
-        reason +=
-          "No same-class faculty free (enable General Proxy to use other free faculty).";
+      const notBusy = activeFaculties.filter(
+        (faculty) => !isBusy(facultyBusy, faculty.id, slot),
+      );
+      const freeFaculties = notBusy.filter((faculty) => !isAtDailyCap(faculty));
+      const freeLectureRooms = activeRooms.filter(
+        (room) =>
+          room.type === "Lecture Room" && !isBusy(roomBusy, room.id, slot),
+      );
+      const freeLabs = activeLabs.filter(
+        (room) => !isBusy(roomBusy, room.id, slot),
+      );
+      const busyLectureRooms =
+        activeRooms.filter((room) => room.type === "Lecture Room").length -
+        freeLectureRooms.length;
+      const totalLectureRooms = activeRooms.filter(
+        (room) => room.type === "Lecture Room",
+      ).length;
+      const remainingNeeds = target.needs.filter(
+        (need) => !subjectUsedToday.has(needKey(need)),
+      );
+      let reason: string;
+      if (
+        target.needs.length > 0 &&
+        !remainingNeeds.length &&
+        !allowClassProxy &&
+        !allowGeneralProxy
+      ) {
+        reason =
+          "All regular subjects already used today — enable Class Proxy or General Proxy.";
+      } else if (
+        !freeLectureRooms.length &&
+        freeLabs.length &&
+        !allowTheoryInFreeLabs
+      ) {
+        reason = `${busyLectureRooms}/${totalLectureRooms} classrooms busy; ${freeLabs.length} labs free — enable Theory in Free Labs.`;
+      } else if (
+        !freeLectureRooms.length &&
+        freeLabs.length &&
+        allowTheoryInFreeLabs
+      ) {
+        reason = `${busyLectureRooms}/${totalLectureRooms} classrooms busy; ${freeLabs.length} labs free, but no lab passes this division's subject, capacity, or room-eligibility rules.`;
+      } else if (
+        notBusy.length > 0 &&
+        freeFaculties.length === 0 &&
+        maxPerFaculty > 0
+      ) {
+        reason = `Faculty daily cap reached: all ${notBusy.length} otherwise-free teacher(s) hit the ${maxPerFaculty}-lecture limit.`;
+      } else if (!activeFaculties.length) {
+        reason =
+          "No active teachers in this slot (OFF, outside Custom availability, or outside regular shift windows).";
+      } else if (!freeFaculties.length) {
+        const busyCount = activeFaculties.filter((faculty) =>
+          isBusy(facultyBusy, faculty.id, slot),
+        ).length;
+        reason = `${busyCount}/${activeFaculties.length} active teachers busy in this slot — enable Clubbing or Unsupervised Lab.`;
+      } else if (
+        !remainingNeeds.length &&
+        !allowClassProxy &&
+        !allowGeneralProxy
+      ) {
+        reason =
+          "All regular subjects already used today — enable Class Proxy or General Proxy.";
+      } else if (!freeLectureRooms.length && !freeLabs.length) {
+        reason = `${busyLectureRooms}/${totalLectureRooms} classrooms busy; no free eligible lab or room remains.`;
+      } else if (
+        remainingNeeds.length &&
+        remainingNeeds.every((need) => !!needGroup(need)) &&
+        !bifurcateGroups
+      ) {
+        reason =
+          "Only group-wise subjects remain; one sub-group placement was attempted, but parallel group scheduling is OFF and no usable faculty/room combination remains.";
       } else {
-        reason += "Could not match subject, faculty, and room.";
+        const availableRooms = `${freeLectureRooms.length} classroom(s) and ${freeLabs.length} lab(s) free campus-wide`;
+        reason = `No eligible subject/room match remains for this division (${availableRooms}); check room capacity, subject/class restrictions, and remaining faculty assignments.`;
       }
       skipped.push({
         subject: "—",
         faculty: "—",
-        divisionLabel: t.label,
-        reason,
+        divisionLabel: target.label,
+        reason: `Slot ${toHM(slot.start)}–${toHM(slot.end)}: ${reason}`,
       });
     }
   }
 
   return {
-    entries: entries.sort((a, b) => toMin(a.start) - toMin(b.start)),
+    entries: entries.sort(
+      (a, b) => toMin(a.start) - toMin(b.start) || toMin(a.end) - toMin(b.end),
+    ),
     skipped,
     entryMeta,
   };
 }
 
-/** Evenly divide a start→end window into `count` periods with an optional break after `breakAfter` lecture. */
+/** Evenly divide a start→end window into periods with an optional break. */
 export function buildSessionSlots(
   start: string,
   end: string,
@@ -949,25 +962,22 @@ export function buildSessionSlots(
   breakAfter = 0,
   breakMins = 0,
 ): SlotDef[] {
-  const s = toMin(start),
-    e = toMin(end);
-  const n = Math.max(0, Math.floor(count));
-  if (!n || e <= s) return [];
-  const hasBreak = breakAfter > 0 && breakAfter < n && breakMins > 0;
-  const totalBreak = hasBreak ? Math.floor(breakMins) : 0;
-  const teaching = e - s - totalBreak;
-  if (teaching <= 0) return [];
-  const dur = Math.floor(teaching / n);
-  if (dur <= 0) return [];
-
-  const out: SlotDef[] = [];
-  let cur = s;
-  for (let i = 0; i < n; i++) {
-    out.push({ start: cur, end: cur + dur });
-    cur += dur;
-    if (hasBreak && i + 1 === breakAfter) {
-      cur += totalBreak;
-    }
+  const startMin = toMin(start);
+  const endMin = toMin(end);
+  const periods = Math.max(0, Math.floor(count));
+  if (!periods || endMin <= startMin) return [];
+  const hasBreak = breakAfter > 0 && breakAfter < periods && breakMins > 0;
+  const breakDuration = hasBreak ? Math.floor(breakMins) : 0;
+  const teachingMinutes = endMin - startMin - breakDuration;
+  if (teachingMinutes <= 0) return [];
+  const duration = Math.floor(teachingMinutes / periods);
+  if (duration <= 0) return [];
+  const slots: SlotDef[] = [];
+  let cursor = startMin;
+  for (let index = 0; index < periods; index++) {
+    slots.push({ start: cursor, end: cursor + duration });
+    cursor += duration;
+    if (hasBreak && index + 1 === breakAfter) cursor += breakDuration;
   }
-  return out;
+  return slots;
 }

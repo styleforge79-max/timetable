@@ -104,6 +104,8 @@ export interface EligibilityQuery {
   divisionName?: string;
   group?: string;
   isLab: boolean;
+  /** Lets a theory placement use a lab as a fallback room when explicitly enabled. */
+  allowTheoryInLab?: boolean;
   day: Day;
   slot: { start: number; end: number };
   lab3Exists: boolean;
@@ -116,8 +118,15 @@ export interface EligibilityQuery {
  * Availability (free/occupied) is handled by the caller — this is eligibility only.
  */
 export function isRoomEligible(room: Room, q: EligibilityQuery): boolean {
-  // 1. Room type — practicals only in labs, theory only in lecture rooms.
-  if (q.isLab ? room.type !== "Computer Lab" : room.type !== "Lecture Room")
+  // Practical sessions require labs; theory uses lecture rooms unless the caller
+  // explicitly opts into an otherwise-free lab as a fallback room.
+  if (
+    q.isLab
+      ? room.type !== "Computer Lab"
+      : q.allowTheoryInLab
+        ? room.type !== "Computer Lab" && room.type !== "Lecture Room"
+        : room.type !== "Lecture Room"
+  )
     return false;
   // Capacity is enforced only when the division has entered its enrolment count.
   if (

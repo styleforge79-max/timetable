@@ -45,6 +45,7 @@ import {
   type SpecialDayEntryMeta,
   type SpecialDaySkip,
 } from "../lib/specialDayEngine";
+import { UNSUPERVISED_FACULTY_ID } from "../lib/manualEngine";
 import { type ExportMeta } from "../lib/exporters";
 import {
   exportSpecialDayExcel,
@@ -89,6 +90,7 @@ const TAG_STYLE: Record<SpecialDayEntryMeta["tag"], string> = {
   "Class Proxy": "bg-sky-100 text-sky-800",
   "General Proxy": "bg-amber-100 text-amber-800",
   Clubbed: "bg-purple-100 text-purple-800",
+  "Unsupervised Lab": "bg-rose-100 text-rose-800",
 };
 
 function SpecialDayPage() {
@@ -239,13 +241,16 @@ function SpecialDayPage() {
     [timingMode, customSlots],
   );
 
-  // Rules (both proxies default OFF so regular lectures are strictly prioritized first)
-  const [skipLabs, setSkipLabs] = useState(true);
+  // Proxies stay opt-in; date/day and room policies are independent controls.
   const [bifurcateGroups, setBifurcateGroups] = useState(true);
   const [allowClassProxy, setAllowClassProxy] = useState(false);
   const [allowGeneralProxy, setAllowGeneralProxy] = useState(false);
   const [allowClubbing, setAllowClubbing] = useState(false);
-  const [respectAvailability, setRespectAvailability] = useState(false);
+  const [respectRegularShiftWindows, setRespectRegularShiftWindows] =
+    useState(false);
+  const [respectDivisionWindows, setRespectDivisionWindows] = useState(true);
+  const [allowTheoryInFreeLabs, setAllowTheoryInFreeLabs] = useState(true);
+  const [allowUnsupervisedLab, setAllowUnsupervisedLab] = useState(false);
   const [maxPerFaculty, setMaxPerFaculty] = useState(0);
 
   // Selections
@@ -340,7 +345,6 @@ function SpecialDayPage() {
       .filter((r) => r.type === "Computer Lab")
       .map((r) => r.id);
     setBlockedRooms((prev) => Array.from(new Set([...prev, ...labIds])));
-    setSkipLabs(true);
   };
 
   const morningSlots = useMemo(() => {
@@ -399,7 +403,10 @@ function SpecialDayPage() {
       ? "General Proxy"
       : subjects.items.find((s) => s.id === id)?.name || "—";
   const facName = useCallback(
-    (id: string) => faculties.items.find((f) => f.id === id)?.name || "—",
+    (id: string) =>
+      id === UNSUPERVISED_FACULTY_ID
+        ? "Unsupervised Lab / Self-study"
+        : faculties.items.find((f) => f.id === id)?.name || "—",
     [faculties.items],
   );
   const roomName = (id: string) =>
@@ -448,16 +455,18 @@ function SpecialDayPage() {
           { name: "Morning", slots: morningSlots },
           { name: "Afternoon", slots: afternoonSlots },
         ],
-        respectAvailability,
+        respectRegularShiftWindows,
+        respectDivisionWindows,
         maxPerFaculty: maxPerFaculty || undefined,
         facultySchedule: fullScheduleMap,
         classKeys: selClasses,
         blockedRoomIds: blockedRooms,
-        skipLabs,
         allowClassProxy,
         allowGeneralProxy,
         allowClubbing,
         bifurcateGroups,
+        allowTheoryInFreeLabs,
+        allowUnsupervisedLab,
       });
       setEntries(res.entries);
       setEntryMeta(res.entryMeta);
@@ -1255,11 +1264,11 @@ function SpecialDayPage() {
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
-            checked={skipLabs}
-            onChange={(e) => setSkipLabs(e.target.checked)}
+            checked={allowTheoryInFreeLabs}
+            onChange={(e) => setAllowTheoryInFreeLabs(e.target.checked)}
             className="accent-indigo-600"
           />
-          <b>Skip Labs</b> (Theory only)
+          <b>Allow Theory in Free Labs</b>
         </label>
         <label className="flex items-center gap-2">
           <input
@@ -1268,13 +1277,32 @@ function SpecialDayPage() {
             onChange={(e) => setAllowClubbing(e.target.checked)}
             className="accent-indigo-600"
           />
-          <b>Allow Clubbing</b> (combine 2 divisions if faculty short)
+          <b>Allow Clubbing</b> (combine 2 same-year/shift divisions if faculty
+          or rooms run short)
         </label>
         <label className="flex items-center gap-2">
           <input
             type="checkbox"
-            checked={respectAvailability}
-            onChange={(e) => setRespectAvailability(e.target.checked)}
+            checked={allowUnsupervisedLab}
+            onChange={(e) => setAllowUnsupervisedLab(e.target.checked)}
+            className="accent-indigo-600"
+          />
+          <b>Allow Unsupervised Lab</b> (only when no faculty is free)
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={respectDivisionWindows}
+            onChange={(e) => setRespectDivisionWindows(e.target.checked)}
+            className="accent-indigo-600"
+          />
+          Respect division time limits &amp; off-days
+        </label>
+        <label className="flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={respectRegularShiftWindows}
+            onChange={(e) => setRespectRegularShiftWindows(e.target.checked)}
             className="accent-indigo-600"
           />
           Respect regular shift windows
