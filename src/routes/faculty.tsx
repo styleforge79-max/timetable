@@ -19,6 +19,7 @@ import {
   type FacultyAvailabilityWindow,
   type FacultyScheduleShare,
   type FacultyProxySchedule,
+  type FacultyScheduleLecture,
   type FacultyAssignmentPreference,
   type Subject,
   type Batch,
@@ -113,10 +114,44 @@ function FacultyWorkspacePage() {
       ? normalizedSettings.workingDays
       : DAYS
     : [selectedTimetableDay];
+  const ownProxySchedules = proxySchedules.items
+    .filter(
+      (schedule) =>
+        schedule.facultyId === activeFacultyId && schedule.published,
+    )
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const gridLectures = useMemo<
+    (FacultyScheduleLecture & { gridId: string; proxyDate?: string })[]
+  >(
+    () => [
+      ...lectures.map((lecture) => ({
+        ...lecture,
+        gridId: lecture.id,
+        proxyDate: undefined as string | undefined,
+      })),
+      ...ownProxySchedules.flatMap((schedule) =>
+        schedule.lectures.map((lecture) => ({
+          ...lecture,
+          gridId: `proxy:${schedule.id}:${lecture.id}`,
+          proxyDate: schedule.date,
+        })),
+      ),
+    ],
+    [lectures, ownProxySchedules],
+  );
+  const proxyDateByEntryId = useMemo(
+    () =>
+      new Map(
+        gridLectures
+          .filter((lecture) => lecture.proxyDate)
+          .map((lecture) => [lecture.gridId, lecture.proxyDate!]),
+      ),
+    [gridLectures],
+  );
   const gridEntries = useMemo<TimetableEntry[]>(
     () =>
-      lectures.map((lecture) => ({
-        id: lecture.id,
+      gridLectures.map((lecture) => ({
+        id: lecture.gridId,
         day: lecture.day,
         start: lecture.start,
         end: lecture.end,
@@ -143,7 +178,7 @@ function FacultyWorkspacePage() {
         isLab: lecture.isLab,
       })),
     [
-      lectures,
+      gridLectures,
       activeFacultyId,
       subjectsCollection.items,
       roomsCollection.items,
@@ -152,7 +187,7 @@ function FacultyWorkspacePage() {
   );
   const gridSubjects = useMemo(() => {
     const result = [...subjectsCollection.items];
-    for (const lecture of lectures) {
+    for (const lecture of gridLectures) {
       const id =
         lecture.subjectId ||
         subjectsCollection.items.find(
@@ -163,10 +198,10 @@ function FacultyWorkspacePage() {
         result.push({ id, name: lecture.subjectName } as Subject);
     }
     return result;
-  }, [lectures, subjectsCollection.items]);
+  }, [gridLectures, subjectsCollection.items]);
   const gridBatches = useMemo(() => {
     const result = [...batchesCollection.items];
-    for (const lecture of lectures) {
+    for (const lecture of gridLectures) {
       const id =
         lecture.batchId ||
         batchesCollection.items.find(
@@ -177,10 +212,10 @@ function FacultyWorkspacePage() {
         result.push({ id, name: lecture.className, divisions: [] } as Batch);
     }
     return result;
-  }, [lectures, batchesCollection.items]);
+  }, [gridLectures, batchesCollection.items]);
   const gridRooms = useMemo(() => {
     const result = [...roomsCollection.items];
-    for (const lecture of lectures) {
+    for (const lecture of gridLectures) {
       const id =
         lecture.roomId ||
         roomsCollection.items.find((room) => room.name === lecture.roomName)
@@ -190,7 +225,7 @@ function FacultyWorkspacePage() {
         result.push({ id, name: lecture.roomName } as Room);
     }
     return result;
-  }, [lectures, roomsCollection.items]);
+  }, [gridLectures, roomsCollection.items]);
   const ownAssignmentPreferences = assignmentPreferences.items
     .filter((item) => item.facultyId === activeFacultyId)
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -200,13 +235,6 @@ function FacultyWorkspacePage() {
   const preferenceBatch = batchesCollection.items.find(
     (item) => item.id === preferenceSubject?.batchId,
   );
-  const ownProxySchedules = proxySchedules.items
-    .filter(
-      (schedule) =>
-        schedule.facultyId === activeFacultyId && schedule.published,
-    )
-    .sort((a, b) => a.date.localeCompare(b.date));
-
   const submitAssignmentPreference = async () => {
     if (
       !faculty ||
@@ -388,7 +416,7 @@ function FacultyWorkspacePage() {
                   </p>
                 </div>
                 <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-medium text-indigo-700">
-                  {lectures.length} scheduled lecture(s)
+                  {gridLectures.length} lecture(s) in the timetable
                 </span>
               </div>
             </Card>
@@ -572,10 +600,10 @@ function FacultyWorkspacePage() {
                   </button>
                 </div>
               </div>
-              {!lectures.length ? (
+              {!gridEntries.length ? (
                 <p className="text-sm text-slate-500">
-                  No timetable has been shared with this faculty yet. Ask the
-                  administrator to save the latest timetable.
+                  No timetable or approved proxy lectures have been shared with
+                  this faculty yet. Ask the administrator to publish them.
                 </p>
               ) : (
                 <>
@@ -587,6 +615,10 @@ function FacultyWorkspacePage() {
                       {showWholeWeek ? "this week" : selectedTimetableDay}.
                     </p>
                   )}
+                  <p className="mb-2 text-xs text-slate-500">
+                    Approved, date-specific proxy assignments appear in this
+                    grid with a purple PROXY badge and their exact date.
+                  </p>
                   <TimetableGrid
                     entries={gridEntries}
                     slots={timetableSlots}
@@ -596,6 +628,18 @@ function FacultyWorkspacePage() {
                     rooms={gridRooms}
                     batches={gridBatches}
                     hideFaculty
+                    badge={(entry) => {
+                      const proxyDate = proxyDateByEntryId.get(entry.id);
+                      return proxyDate ? (
+                        <span className="mt-1 inline-block rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">
+                          PROXY ·{" "}
+                          {new Date(`${proxyDate}T00:00:00`).toLocaleDateString(
+                            undefined,
+                            { month: "short", day: "numeric", year: "numeric" },
+                          )}
+                        </span>
+                      ) : null;
+                    }}
                     recess={
                       normalizedSettings.recessStart
                         ? {
@@ -606,42 +650,6 @@ function FacultyWorkspacePage() {
                     }
                   />
                 </>
-              )}
-            </Card>
-
-            <Card className="mb-5 p-5">
-              <h2 className="mb-3 font-semibold">My approved proxy lectures</h2>
-              {ownProxySchedules.length ? (
-                <div className="space-y-2">
-                  {ownProxySchedules.flatMap((schedule) =>
-                    schedule.lectures.map((lecture) => (
-                      <div
-                        key={`${schedule.id}-${lecture.id}`}
-                        className="grid gap-1 rounded-lg border bg-indigo-50 p-3 sm:grid-cols-[7rem_8rem_1fr_1fr] sm:items-center"
-                      >
-                        <b>{schedule.date}</b>
-                        <span className="text-sm text-indigo-700">
-                          {lecture.start}–{lecture.end}
-                        </span>
-                        <span className="font-medium">
-                          {lecture.subjectName}
-                        </span>
-                        <span className="text-sm text-slate-600">
-                          {lecture.className}
-                          {lecture.divisionName
-                            ? ` · ${lecture.divisionName}`
-                            : ""}
-                          {lecture.group ? ` · ${lecture.group}` : ""} ·{" "}
-                          {lecture.roomName}
-                        </span>
-                      </div>
-                    )),
-                  )}
-                </div>
-              ) : (
-                <p className="text-sm text-slate-500">
-                  No approved proxy lectures assigned.
-                </p>
               )}
             </Card>
 
